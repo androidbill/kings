@@ -11,19 +11,30 @@ const CORE = [
   'bot.js',
   'cardbacks.js',
   'themes.js',
+  'cards.js',
+  'table.js',
+  'fx.js',
+  'audio.js',
+  'profile.js',
+  'solo.js',
+  'online.js',
   'wordcodes.js',
   'version.js',
   'firebase-config.js',
   'manifest.webmanifest',
   'icons/icon-192.png',
   'icons/icon-512.png',
-  'audio/card-swap.mp3',
   'audio/your-turn.mp3',
   'audio/king-found.mp3',
   'kingart/S.jpg',
   'kingart/H.jpg',
   'kingart/D.jpg',
   'kingart/C.jpg',
+  'cardbacks/crown.jpg',
+  'cardbacks/compass.jpg',
+  'cardbacks/shell.jpg',
+  'cardbacks/leaf.jpg',
+  'cardbacks/crystal.jpg',
 ];
 
 self.addEventListener('install', (e) => {
@@ -41,7 +52,17 @@ self.addEventListener('activate', (e) => {
 // Network-first for same-origin (always fresh when online), cache fallback for offline.
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
+  if (e.request.method !== 'GET') return;
+  // Fonts and the Firebase SDK never change at a given URL: cache them on first use.
+  if (/(^|\.)(fonts\.googleapis\.com|fonts\.gstatic\.com|www\.gstatic\.com)$/.test(url.hostname)) {
+    e.respondWith(caches.match(e.request).then((hit) => hit || fetch(e.request).then((res) => {
+      const copy = res.clone();
+      caches.open(CACHE).then((c) => c.put(e.request, copy));
+      return res;
+    })));
+    return;
+  }
+  if (url.origin !== self.location.origin) return;
   e.respondWith(
     fetch(e.request, { cache: 'no-cache' })
       .then((res) => {

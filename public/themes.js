@@ -24,7 +24,6 @@ export function applyTheme(id) {
   const root = document.documentElement.style;
   root.setProperty('--felt1', t.felt1);
   root.setProperty('--felt2', t.felt2);
-  root.setProperty('--gold', t.gold);
-  root.setProperty('--gold-dark', t.goldDark);
-  root.setProperty('--panel-bg', `${t.felt2}eb`);
+  root.setProperty('--accent', t.gold);
+  root.setProperty('--accent-dark', t.goldDark);
 }

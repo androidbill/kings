@@ -2,221 +2,221 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b2e1f">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<meta name="theme-color" content="#07140f">
 <title>Kings</title>
+<meta name="description" content="Flip, swap and match your way to the lowest hand. Play solo or with friends.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Inter:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 
-<div id="toast" class="toast hidden"></div>
+<div class="backdrop" aria-hidden="true"></div>
 
-<div id="shoutout" class="shoutout hidden" aria-hidden="true">
-  <div id="shoutout-card" class="shoutout-card"></div>
+<!-- HOME -->
+<main id="screen-home" class="screen">
+  <button class="rank-badge" data-go="screen-honours">
+    <span class="rank-crown">♛</span>
+    <span class="rank-text"><strong id="home-rank"></strong><span class="xp-bar"><i id="home-xp"></i></span></span>
+  </button>
+  <button class="icon-btn corner-btn" data-go="screen-settings" aria-label="Settings">⚙</button>
+
+  <div class="hero">
+    <div class="fan" aria-hidden="true">
+      <img src="kingart/D.jpg" alt="" style="--r:-24deg;--x:-78%;--y:14%">
+      <img src="kingart/C.jpg" alt="" style="--r:-8deg;--x:-27%;--y:0%">
+      <img src="kingart/H.jpg" alt="" style="--r:8deg;--x:27%;--y:0%">
+      <img src="kingart/S.jpg" alt="" style="--r:24deg;--x:78%;--y:14%">
+    </div>
+    <h1 class="logo">KINGS</h1>
+    <p class="tagline">Flip · Swap · Match · Rule the lowest hand</p>
+  </div>
+
+  <div class="menu">
+    <button id="btn-continue" class="btn btn-gold hidden">Continue game<small id="continue-sub"></small></button>
+    <button id="btn-quick" class="btn btn-gold">Play now<small id="quick-sub"></small></button>
+    <button class="btn btn-glass" data-go="screen-setup">Choose your opponents</button>
+    <button id="btn-friends" class="btn btn-glass">Play with friends</button>
+    <div class="menu-row">
+      <button class="btn btn-link" data-go="screen-howto">How to play</button>
+      <button class="btn btn-link" data-go="screen-honours">Honours</button>
+      <button id="btn-install" class="btn btn-link hidden">Install app</button>
+    </div>
+  </div>
+</main>
+
+<!-- SOLO SETUP -->
+<main id="screen-setup" class="screen hidden">
+  <header class="page-head"><button class="icon-btn back" aria-label="Back">‹</button><h2>New game</h2></header>
+  <div class="page">
+    <h3>Difficulty</h3>
+    <div id="opt-difficulty" class="choices"></div>
+    <h3>Opponents</h3>
+    <div id="opt-bots" class="segmented"></div>
+    <h3>Your hand</h3>
+    <div id="opt-layout" class="segmented"></div>
+    <h3>Turn timer</h3>
+    <div id="opt-timer" class="segmented"></div>
+    <button id="btn-start-solo" class="btn btn-gold">Deal the cards</button>
+  </div>
+</main>
+
+<!-- FRIENDS -->
+<main id="screen-friends" class="screen hidden">
+  <header class="page-head"><button class="icon-btn back" aria-label="Back">‹</button><h2>Play with friends</h2></header>
+  <div class="page">
+    <h3>Your name</h3>
+    <input id="friend-name" class="field" placeholder="What should they call you?" maxlength="14" autocomplete="nickname">
+    <button id="btn-create" class="btn btn-gold">Create a room</button>
+    <div class="or"><span>or join one</span></div>
+    <input id="friend-code" class="field code" placeholder="CODE" maxlength="8" autocapitalize="characters" autocomplete="off">
+    <button id="btn-join" class="btn btn-glass">Join room</button>
+  </div>
+</main>
+
+<!-- LOBBY -->
+<main id="screen-lobby" class="screen hidden">
+  <header class="page-head"><button id="btn-leave-lobby" class="icon-btn" aria-label="Leave room">‹</button><h2>The court gathers</h2></header>
+  <div class="page">
+    <div class="code-card">
+      <span>Room code</span>
+      <strong id="lobby-code"></strong>
+      <button id="btn-invite" class="btn btn-glass small">Invite friends</button>
+    </div>
+    <ul id="lobby-players" class="player-list"></ul>
+    <div id="lobby-host-settings">
+      <h3>Your hand</h3>
+      <div id="lobby-layout" class="segmented"></div>
+      <h3>Turn timer</h3>
+      <div id="lobby-timer" class="segmented"></div>
+      <h3>Table</h3>
+      <div id="lobby-themes" class="swatches"></div>
+      <h3>Card back</h3>
+      <div id="lobby-backs" class="backs"></div>
+      <button id="btn-begin" class="btn btn-gold"></button>
+    </div>
+    <p id="lobby-wait" class="muted hidden">Waiting for the host to deal…</p>
+  </div>
+</main>
+
+<!-- TABLE -->
+<main id="screen-game" class="screen hidden">
+  <header class="table-bar">
+    <button id="btn-menu" class="icon-btn" aria-label="Menu">☰</button>
+    <span id="round-pill" class="pill"></span>
+    <span class="timer-slot"><span id="timer" class="timer hidden"></span></span>
+    <button id="btn-sound" class="icon-btn" aria-label="Sound"></button>
+  </header>
+
+  <div id="seats" class="seats"></div>
+
+  <div class="centre">
+    <button id="pile-deck" class="pile" type="button" aria-label="Draw from the deck">
+      <span class="pile-slot stack"></span>
+      <span class="pile-label">Deck · <b id="deck-count"></b></span>
+    </button>
+    <div id="held" class="pile held">
+      <span class="pile-slot"></span>
+      <span class="pile-label" id="held-label"></span>
+    </div>
+    <button id="pile-discard" class="pile" type="button" aria-label="Discard pile">
+      <span class="pile-slot"></span>
+      <span class="pile-label">Discard</span>
+    </button>
+  </div>
+
+  <div class="action-bar">
+    <p id="hint" class="hint" aria-live="polite"></p>
+    <button id="discard-btn" class="btn btn-glass small hidden" type="button">Discard it</button>
+  </div>
+
+  <section id="me" class="me">
+    <div id="my-grid" class="grid"></div>
+    <div id="col-chips" class="col-chips"></div>
+    <div id="my-plate" class="plate"></div>
+    <div class="emote"></div>
+  </section>
+
+  <div id="reactions" class="reactions hidden"></div>
+
+  <div id="results" class="results hidden">
+    <div class="results-card">
+      <div class="results-crown">♛</div>
+      <h2 id="results-title"></h2>
+      <p id="results-sub" class="muted"></p>
+      <div id="results-rows"></div>
+      <div id="results-xp"></div>
+      <button id="results-next" class="btn btn-gold"></button>
+      <p id="results-wait" class="muted hidden">Waiting for the host…</p>
+      <div class="menu-row">
+        <button id="results-peek" class="btn btn-link">See the table</button>
+        <button id="results-home" class="btn btn-link"></button>
+      </div>
+    </div>
+  </div>
+  <button id="results-back" class="btn btn-gold small results-back hidden">Show scores</button>
+</main>
+
+<!-- HOW TO PLAY -->
+<main id="screen-howto" class="screen hidden">
+  <header class="page-head"><button class="icon-btn back" aria-label="Back">‹</button><h2>How to play</h2></header>
+  <div class="page howto">
+    <article><h3>Aim for the lowest hand</h3><p>Your cards start face down in two rows. After each round, the highest total loses a crown. Lose all four and you’re out. Last player standing wins.</p></article>
+    <article><h3>What cards are worth</h3><div class="demo" data-demo="values"></div><p>King is 0, Ace is 1, number cards are face value, Jack and Queen are 10.</p></article>
+    <article><h3>Pairs cancel</h3><div class="demo" data-demo="pair"></div><p>Two matching ranks in the same column score <b>nothing</b>. Even two Queens.</p></article>
+    <article><h3>Your turn</h3><p>On your first turn of a round, flip one column. Then, every turn:</p>
+      <ol><li><b>Draw</b> from the deck (secret) or take the top discard (everyone saw it).</li><li><b>Swap</b> it with any card in your hand, face up or down.</li><li>A card from the deck can instead be <b>discarded</b>. A card taken from the discard pile must be used.</li></ol></article>
+    <article><h3>Ending a round</h3><p>When someone has every card face up, everyone else gets one last turn. Then all hands are shown and scored.</p></article>
+  </div>
+</main>
+
+<!-- HONOURS -->
+<main id="screen-honours" class="screen hidden">
+  <header class="page-head"><button class="icon-btn back" aria-label="Back">‹</button><h2>Honours</h2></header>
+  <div class="page" id="honours"></div>
+</main>
+
+<!-- SETTINGS -->
+<main id="screen-settings" class="screen hidden">
+  <header class="page-head"><button class="icon-btn back" aria-label="Back">‹</button><h2>Settings</h2></header>
+  <div class="page">
+    <h3>Table</h3>
+    <div id="set-themes" class="swatches"></div>
+    <p id="theme-name" class="muted"></p>
+    <h3>Card back</h3>
+    <div id="set-backs" class="backs"></div>
+    <h3>Opponent speed</h3>
+    <div id="set-speed" class="segmented"></div>
+    <div class="toggles">
+      <label>Sound<input type="checkbox" id="set-sound" class="switch"></label>
+      <label>Vibration<input type="checkbox" id="set-haptics" class="switch"></label>
+      <label>Swap hints<input type="checkbox" id="set-hints" class="switch"></label>
+    </div>
+    <button id="btn-refresh" class="btn btn-glass">Check for updates</button>
+    <p class="muted credit">Kings · created by Bill Parsons<br><span id="version-label"></span></p>
+  </div>
+</main>
+
+<div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <h3 id="modal-title"></h3>
+    <p id="modal-text" class="muted"></p>
+    <div id="modal-actions"></div>
+  </div>
 </div>
 
 <div id="update-banner" class="update-banner hidden">
-  <span>🆕 A new version is available</span>
+  <span>A new version is ready</span>
   <button id="update-refresh">Refresh</button>
 </div>
-
-<div id="version-label" class="version-label"></div>
-
-<button id="kebab-btn" class="kebab-btn" aria-label="Menu">⋮</button>
-<div id="kebab-menu" class="kebab-menu hidden">
-  <button id="menu-quit" class="hidden">Quit Game</button>
-  <button id="menu-refresh">Refresh</button>
-  <button id="menu-share">Share</button>
-  <button id="menu-about">About</button>
-</div>
-
-<!-- HOME -->
-<section id="screen-home" class="screen">
-  <div class="home-wrap">
-    <img class="home-king" src="kingart/C.jpg" alt="King of Clubs">
-    <h1>Kings</h1>
-    <p class="tagline">Flip. Swap. Burn. Lowest score wins.</p>
-    <button id="btn-host" class="btn btn-primary">Host Online Game</button>
-    <button id="btn-join" class="btn btn-secondary">Join Online Game</button>
-    <button id="btn-solo" class="btn btn-secondary">Solo vs Bots</button>
-    <button id="btn-rules" class="btn btn-link">How to Play</button>
-    <div id="install-banner" class="install-banner hidden">
-      <span>Add Kings to your home screen</span>
-      <button id="btn-install">Install</button>
-    </div>
-  </div>
-</section>
-
-<!-- JOIN -->
-<section id="screen-join" class="screen hidden">
-  <div class="panel">
-    <h2>Join Game</h2>
-    <input id="join-name" class="text-input" placeholder="Your name" maxlength="16">
-    <input id="join-code" class="text-input code-input" placeholder="ROOM CODE" maxlength="6" autocapitalize="characters">
-    <button id="join-submit" class="btn btn-primary">Join</button>
-    <button class="btn btn-link back-btn" data-back="screen-home">Back</button>
-  </div>
-</section>
-
-<!-- LOBBY -->
-<section id="screen-lobby" class="screen hidden">
-  <div class="panel">
-    <h2>Room <span id="lobby-code"></span></h2>
-    <div id="lobby-players" class="lobby-players"></div>
-
-    <div id="lobby-settings" class="lobby-settings">
-      <label>Deck count
-        <select id="set-deck-count">
-          <option value="1">1 deck</option>
-          <option value="2">2 decks</option>
-        </select>
-      </label>
-      <label>Grid size
-        <select id="set-layout">
-          <option value="rows3">2 rows of 3</option>
-          <option value="rows4" selected>2 rows of 4</option>
-          <option value="rows5">2 rows of 5</option>
-        </select>
-      </label>
-      <p id="lobby-deck-hint" class="muted deck-hint"></p>
-      <label>Turn timer
-        <select id="set-turn-seconds">
-          <option value="30">30 seconds</option>
-          <option value="45">45 seconds</option>
-        </select>
-      </label>
-      <div id="lobby-cardback-picker" class="cardback-picker"></div>
-      <label>Color theme</label>
-      <div class="theme-dropdown" id="lobby-theme-dropdown">
-        <button type="button" class="theme-dropdown-btn" id="lobby-theme-btn"></button>
-        <div class="theme-dropdown-list hidden" id="lobby-theme-list"></div>
-      </div>
-    </div>
-
-    <button id="lobby-start" class="btn btn-primary">Start Game</button>
-    <p id="lobby-wait-msg" class="muted hidden">Waiting for the host to start…</p>
-    <button class="btn btn-link back-btn" data-back="screen-home">Leave Room</button>
-  </div>
-</section>
-
-<!-- SOLO SETUP -->
-<section id="screen-solo-setup" class="screen hidden">
-  <div class="panel">
-    <h2>Solo vs Bots</h2>
-    <label>Number of bots
-      <select id="solo-bot-count">
-        <option value="1">1 bot</option>
-        <option value="2">2 bots</option>
-        <option value="3">3 bots</option>
-      </select>
-    </label>
-    <label>Bot difficulty
-      <select id="solo-bot-difficulty">
-        <option value="easy">Easy</option>
-        <option value="medium" selected>Medium</option>
-        <option value="hard">Hard</option>
-      </select>
-    </label>
-    <label>Deck count
-      <select id="solo-deck-count">
-        <option value="1">1 deck</option>
-        <option value="2">2 decks</option>
-      </select>
-    </label>
-    <label>Grid size
-      <select id="solo-layout">
-        <option value="rows3">2 rows of 3</option>
-        <option value="rows4" selected>2 rows of 4</option>
-        <option value="rows5">2 rows of 5</option>
-      </select>
-    </label>
-    <p id="solo-deck-hint" class="muted deck-hint"></p>
-    <label>Turn timer (for you — bots always move quickly)
-      <select id="solo-turn-seconds">
-        <option value="30">30 seconds</option>
-        <option value="45">45 seconds</option>
-      </select>
-    </label>
-    <div id="solo-cardback-picker" class="cardback-picker"></div>
-    <label>Color theme</label>
-    <div class="theme-dropdown" id="solo-theme-dropdown">
-      <button type="button" class="theme-dropdown-btn" id="solo-theme-btn"></button>
-      <div class="theme-dropdown-list hidden" id="solo-theme-list"></div>
-    </div>
-    <button id="solo-start" class="btn btn-primary">Start</button>
-    <button class="btn btn-link back-btn" data-back="screen-home">Back</button>
-  </div>
-</section>
-
-<!-- GAME -->
-<section id="screen-game" class="screen hidden">
-  <div id="player-rail" class="player-rail"></div>
-
-  <div class="game-top">
-    <div id="game-round-info" class="game-round-info"></div>
-    <div class="turn-badge">
-      <span id="game-turn-info" class="game-turn-info"></span>
-      <span id="turn-timer" class="turn-timer hidden"></span>
-    </div>
-  </div>
-
-  <div id="opponents" class="opponents"></div>
-
-  <div class="table-center">
-    <div id="pile-deck" class="pile pile-deck">
-      <div class="card-back"></div>
-      <span id="deck-count" class="pile-count"></span>
-    </div>
-    <div id="holding-slot" class="holding-slot hidden"></div>
-    <div id="pile-burn" class="pile pile-burn"></div>
-  </div>
-
-  <div id="act-prompt" class="act-prompt"></div>
-
-  <div id="my-grid" class="my-grid"></div>
-  <div id="my-name" class="my-name"></div>
-
-  <div id="round-end-panel" class="overlay-panel hidden">
-    <h2>Round Over</h2>
-    <div id="round-end-scores" class="round-end-scores"></div>
-    <button id="round-end-next" class="btn btn-primary">Next Round</button>
-    <p id="round-end-wait" class="muted hidden">Waiting for the host…</p>
-  </div>
-
-  <div id="gameover-panel" class="overlay-panel hidden">
-    <h2 id="gameover-title">Game Over</h2>
-    <div id="gameover-standings" class="round-end-scores"></div>
-    <button id="gameover-home" class="btn btn-primary">Home</button>
-  </div>
-</section>
-
-<!-- RULES -->
-<section id="screen-rules" class="screen hidden">
-  <div class="panel rules-panel">
-    <h2>How to Play Kings</h2>
-    <div class="rules-text">
-      <p>Each player gets a grid of face-down cards (2 rows of 3 or 4, your host's choice). Lower total score is better — the highest score each round loses a life. Four lives and you're out.</p>
-      <p><strong>Card values:</strong> number cards = face value, J/Q = 10, King = 0, Ace = 1. Two matching ranks stacked in the same column cancel out to 0 for that column.</p>
-      <p><strong>Your first turn each round:</strong> flip one column of your own grid face up, then immediately take your turn as normal (draw and discard/swap) before play passes to the next player.</p>
-      <p><strong>Your turn:</strong> draw from the deck (blind) or the burn pile (face up). A deck card can be discarded to the burn pile or swapped into any of your cells. A burn pile card must be swapped in — you can't burn it right back.</p>
-      <p><strong>Ending a round:</strong> the first player to get their whole grid face up ends the round — everyone else gets exactly one more turn, then all hands are revealed and scored.</p>
-    </div>
-    <button class="btn btn-link back-btn" data-back="screen-home">Back</button>
-  </div>
-</section>
-
-<div id="about-modal" class="modal hidden">
-  <div class="modal-card">
-    <img src="icons/icon-192.png" class="about-icon" alt="">
-    <h3>Kings</h3>
-    <p id="about-version"></p>
-    <p>Created by: Bill Parsons</p>
-    <button id="about-close" class="btn btn-primary">Close</button>
-  </div>
-</div>
+<div id="toast" class="toast hidden" role="status"></div>
+<div id="flights" aria-hidden="true"></div>
+<div id="banner" class="banner hidden" aria-live="polite"></div>
+<canvas id="fx" aria-hidden="true"></canvas>
 
 <script type="module" src="app.js"></script>
 </body>

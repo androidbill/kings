@@ -5,6 +5,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "node scripts/dev-server.mjs",
     "test": "node scripts/engine-tests.mjs",
     "tournament": "node scripts/bot-tournament.mjs"
   },

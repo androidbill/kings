@@ -1,110 +1,96 @@
-// Kings bot brain — a pure function per difficulty. A bot's move goes through the
-// same applyMove() a human tap does, so it cannot see anything a human couldn't:
-// its own cells, its own drawn/holding card, and everything already face up on the
-// table (every player's revealed cells + the burn pile) — the same "cards already
-// seen" a sharp human could track by eye. It never peeks at the draw pile or another
-// player's face-down cells.
+// Kings bot brain. A bot's move goes through the same applyMove() a human tap does
+// and it only reads what a human could: its own face-up cells, the card it drew,
+// the discard pile and (hard only) everyone else's face-up cards. It never peeks at
+// the draw pile or a face-down card.
 import { rankValue, RANKS, SUITS, layoutCols } from './rules.js';
 
-function fullDeckComposition(deckCount) {
-  const counts = {};
-  for (const r of RANKS) counts[r] = SUITS.length * deckCount;
-  return counts;
-}
+const AVERAGE = 6.2; // mean value of an unseen card from a full deck
 
-// The real skill differentiator: hard bots count every card that has been seen face
-// up anywhere on the table (across ALL players, plus the burn pile) to compute the
-// true expected value of an unknown card in what's left. Medium bots only count
-// their own face-up cells and the burn pile (a human tracking just their own hand).
-// Easy bots don't count at all — flat deck-average guess with noise.
 function unseenAverage(game, pid, difficulty) {
-  if (difficulty === 'easy') return 5.05 + (Math.random() * 3 - 1.5);
+  if (difficulty === 'easy') return AVERAGE + (Math.random() * 3 - 1.5);
 
-  const counts = fullDeckComposition(game.deckCount);
+  const counts = {};
+  for (const r of RANKS) counts[r] = SUITS.length * game.deckCount;
   const consume = (rank) => { if (counts[rank] > 0) counts[rank]--; };
 
   for (const card of game.burnPile) consume(card.rank);
   if (game.holding) consume(game.holding.card.rank);
-
-  const playersToScan = difficulty === 'hard' ? game.order : [pid];
-  for (const otherPid of playersToScan) {
-    const p = game.players[otherPid];
-    if (!p) continue;
-    for (const cell of p.cells) if (cell.faceUp) consume(cell.rank);
+  for (const otherPid of difficulty === 'hard' ? game.order : [pid]) {
+    for (const cell of game.players[otherPid]?.cells || []) if (cell.faceUp) consume(cell.rank);
   }
 
-  let totalCount = 0, totalValue = 0;
-  for (const r of RANKS) { totalCount += counts[r]; totalValue += counts[r] * rankValue(r); }
-  return totalCount > 0 ? totalValue / totalCount : 5.05;
+  let n = 0, sum = 0;
+  for (const r of RANKS) { n += counts[r]; sum += counts[r] * rankValue(r); }
+  return n ? sum / n : AVERAGE;
+}
+
+// Expected points of one column given what's visible. `null` = unknown card.
+function columnEstimate(a, b, unseen) {
+  if (a && b) return a === b ? 0 : rankValue(a) + rankValue(b);
+  return (a ? rankValue(a) : unseen) + (b ? rankValue(b) : unseen);
+}
+
+// How many points swapping `rank` into cell `idx` is expected to save. Working on
+// the whole column means a bot never breaks up its own matched pair by accident.
+function swapGain(cells, cols, idx, rank, unseen) {
+  const partner = cells[idx < cols ? idx + cols : idx - cols];
+  const seen = (c) => (c.faceUp ? c.rank : null);
+  return columnEstimate(seen(cells[idx]), seen(partner), unseen)
+    - columnEstimate(rank, seen(partner), unseen);
+}
+
+function bestSwap(game, pid, rank, difficulty) {
+  const cells = game.players[pid].cells;
+  const cols = layoutCols(game.layout);
+  const unseen = unseenAverage(game, pid, difficulty);
+  let best = { index: 0, gain: -Infinity, score: -Infinity };
+  cells.forEach((cell, index) => {
+    const gain = swapGain(cells, cols, index, rank, unseen);
+    let score = gain;
+    // Sharp bots value information: at equal gain, turning an unknown card over is
+    // better than shuffling a known one.
+    if (difficulty !== 'easy' && !cell.faceUp) score += 0.3;
+    if (difficulty === 'easy') score += Math.random() * 14 - 7;
+    if (score > best.score) best = { index, gain, score };
+  });
+  return best;
 }
 
 export function botRevealMove(game, pid, difficulty) {
   const cols = layoutCols(game.layout);
-  if (difficulty === 'hard') return { type: 'revealColumn', col: Math.floor(cols / 2) };
-  return { type: 'revealColumn', col: Math.floor(Math.random() * cols) };
+  const col = difficulty === 'hard' ? Math.floor(cols / 2) : Math.floor(Math.random() * cols);
+  return { type: 'revealColumn', col };
 }
 
 export function botDrawMove(game, pid, difficulty) {
   const burnTop = game.burnPile[game.burnPile.length - 1];
   if (!burnTop) return { type: 'draw', from: 'deck' };
+  const { gain } = bestSwap(game, pid, burnTop.rank, difficulty);
+  const threshold = difficulty === 'easy' ? 3.5 : 2;
+  const deckDry = !game.drawPile.length && game.burnPile.length <= 1;
+  return { type: 'draw', from: gain > threshold || deckDry ? 'burn' : 'deck' };
+}
 
+// forceProgress: the caller detected a long stall, so commit to flipping a
+// face-down card and let the round end.
+export function botActMove(game, pid, difficulty, forceProgress = false) {
+  const { rank } = game.holding.card;
+  const mustSwap = game.holding.from === 'burn';
   const cells = game.players[pid].cells;
-  const burnVal = rankValue(burnTop.rank);
-  const cols = layoutCols(game.layout);
 
-  // Always grab it if it completes a column match (instant zero).
-  for (let c = 0; c < cols; c++) {
-    const a = cells[c], b = cells[c + cols];
-    if ((a.faceUp && a.rank === burnTop.rank) || (b.faceUp && b.rank === burnTop.rank)) {
-      return { type: 'draw', from: 'burn' };
+  if (forceProgress) {
+    const cols = layoutCols(game.layout);
+    const unseen = unseenAverage(game, pid, difficulty);
+    const hidden = cells.map((c, i) => (c.faceUp ? null : i)).filter((i) => i !== null);
+    if (hidden.length) {
+      hidden.sort((x, y) => swapGain(cells, cols, y, rank, unseen) - swapGain(cells, cols, x, rank, unseen));
+      return { type: 'swap', index: hidden[0] };
     }
   }
 
-  const unseen = unseenAverage(game, pid, difficulty);
-  const worstFaceUp = cells.filter((c) => c.faceUp)
-    .sort((x, y) => rankValue(y.rank) - rankValue(x.rank))[0];
-  const worstKnownVal = worstFaceUp ? rankValue(worstFaceUp.rank) : Infinity;
-  // Worth it if the burn card beats either our worst known cell or a typical unknown one.
-  if (burnVal < Math.max(worstKnownVal, unseen)) return { type: 'draw', from: 'burn' };
-  return { type: 'draw', from: 'deck' };
-}
-
-// forceProgress: true means the caller has detected a long stall (no player's
-// face-down count has dropped in a while) and this bot should stop being picky and
-// commit to flipping something, so a round can never hang forever. Normal play
-// never sets this — it only kicks in as a last-resort escape hatch.
-export function botActMove(game, pid, difficulty, forceProgress = false) {
-  const held = game.holding.card;
-  const heldVal = rankValue(held.rank);
-  const cells = game.players[pid].cells;
-  const cols = layoutCols(game.layout);
-  const unseen = unseenAverage(game, pid, difficulty);
-  const mustSwap = game.holding.from === 'burn';
-
-  let bestIndex = -1, bestGain = mustSwap ? -Infinity : 0;
-  let bestFaceDownIndex = -1, bestFaceDownGain = -Infinity;
-  for (let idx = 0; idx < cells.length; idx++) {
-    const cell = cells[idx];
-    const partnerIdx = idx < cols ? idx + cols : idx - cols;
-    const partner = cells[partnerIdx];
-    let gain;
-    if (partner.faceUp && partner.rank === held.rank) gain = 1000; // instant zero column
-    else if (!cell.faceUp) gain = unseen - heldVal;
-    else gain = rankValue(cell.rank) - heldVal;
-
-    // Easy bots occasionally misjudge a swap (small noise), simulating imperfect play.
-    if (difficulty === 'easy') gain += Math.random() * 2 - 1;
-
-    if (!cell.faceUp && gain > bestFaceDownGain) { bestFaceDownGain = gain; bestFaceDownIndex = idx; }
-    if (gain > bestGain) { bestGain = gain; bestIndex = idx; }
-  }
-
-  // A real stall was detected — stop optimizing and commit to finishing the grid,
-  // even if some other cell would technically be a bigger "gain".
-  if (forceProgress && bestFaceDownIndex !== -1) return { type: 'swap', index: bestFaceDownIndex };
-
-  if (bestIndex === -1) return { type: 'discard' };
-  return { type: 'swap', index: bestIndex };
+  const best = bestSwap(game, pid, rank, difficulty);
+  if (!mustSwap && best.gain <= 0) return { type: 'discard' };
+  return { type: 'swap', index: best.index };
 }
 
 export function pickBotMove(game, pid, difficulty, forceProgress = false) {

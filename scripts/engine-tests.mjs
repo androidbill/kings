@@ -1,4 +1,5 @@
-import { newGame, applyMove, startNextRound, currentPlayer, playerScore, visibleScore, layoutCols } from '../public/rules.js';
+import { botActMove } from '../public/bot.js';
+import { decksFor, gridSize, newGame, applyMove, startNextRound, currentPlayer, playerScore, visibleScore, layoutCols } from '../public/rules.js';
 
 function randInt(n) { return Math.floor(Math.random() * n); }
 
@@ -151,6 +152,35 @@ try {
   // columns for rows3: col0=[0,3]=5,5 match->0; col1=[1,4]=9(down),3(down)->0 visible; col2=[2,5]=K,K match->0
   check(vs.total === 0, `visibleScore: col0 5/5 both up match->0, col1 both hidden->0, col2 K/K both up match->0, got ${vs.total}`);
   check(vs.hiddenCount === 2, `visibleScore counts 2 hidden cells, got ${vs.hiddenCount}`);
+}
+
+// every action is described for the other clients to animate, with a rising seq
+{
+  let game = newGame({ playerIds: ['a', 'b'], deckCount: 1, layout: 'rows4', seed: 3 });
+  check(game.seq === 1 && game.last.type === 'deal', 'a new game starts with a deal action');
+  const pid = currentPlayer(game);
+  game = applyMove(game, pid, { type: 'revealColumn', col: 1 });
+  check(game.seq === 2 && game.last.type === 'reveal' && game.last.col === 1, 'reveal is recorded');
+  game = applyMove(game, pid, { type: 'draw', from: 'deck' });
+  game = applyMove(game, pid, { type: 'swap', index: 0 });
+  check(game.seq === 4 && game.last.type === 'swap' && game.last.from === 'deck', 'swap is recorded');
+}
+
+// the automatic deck count always leaves enough cards
+for (let players = 2; players <= 8; players++) {
+  for (const layout of ['rows3', 'rows4', 'rows5']) {
+    check(players * gridSize(layout) + 13 <= decksFor(players, layout) * 52, `decks for ${players} ${layout}`);
+  }
+}
+
+// bots never break up their own matched pair to hold a slightly lower card
+for (const difficulty of ['medium', 'hard']) {
+  const game = newGame({ playerIds: ['a', 'b'], deckCount: 1, layout: 'rows3', seed: 11 });
+  const card = (rank, i) => ({ id: `t${i}`, rank, suit: 'S', faceUp: true });
+  game.players.a.cells = ['Q', '2', '3', 'Q', '2', '4'].map(card);
+  game.holding = { card: { id: 'h', rank: '5', suit: 'H' }, from: 'deck' };
+  const move = botActMove(game, 'a', difficulty);
+  check(move.type === 'discard', `${difficulty} bot keeps its pairs, got ${JSON.stringify(move)}`);
 }
 
 if (failures) {

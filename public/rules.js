@@ -56,6 +56,12 @@ export function gridSize(layout) {
   return layoutCols(layout) * 2;
 }
 
+// Fewest decks that still leaves a healthy draw pile after the deal, so players
+// never have to work this out (or get blocked by it) themselves.
+export function decksFor(playerCount, layout) {
+  return playerCount * gridSize(layout) + 1 + 12 <= 52 ? 1 : 2;
+}
+
 // ---------------------------------------------------------------- setup
 
 export function newGame({ playerIds, deckCount, layout, seed }) {
@@ -94,6 +100,11 @@ export function newGame({ playerIds, deckCount, layout, seed }) {
     round: 1,
     lastRoundScores: null,
     holding: null, // { card, from: 'deck'|'burn' } — card the current player has drawn
+    // `last` describes the most recent action so every client can animate it, not
+    // just the one that made it. `seq` only ever goes up.
+    seq: 1,
+    last: { type: 'deal' },
+    gid: seed,
   };
   game.turnIndex = nextTurnIndex(game, game.dealer);
   return game;
@@ -137,6 +148,7 @@ export function applyMove(gameIn, pid, move) {
   const game = clone(gameIn);
   if (game.phase === 'gameOver') throw new Error('game is over');
   if (game.players[pid]?.out) throw new Error('player is out');
+  game.seq = (game.seq || 0) + 1;
 
   if (game.phase === 'play' || game.phase === 'lastTurn') return applyPlay(game, pid, move);
   throw new Error(`no moves accepted in phase ${game.phase}`);
@@ -150,6 +162,7 @@ function applyPlay(game, pid, move) {
     const cols = columnIndices(game.layout, move.col);
     for (const i of cols) game.players[pid].cells[i].faceUp = true;
     game.revealed[pid] = true;
+    game.last = { type: 'reveal', pid, col: move.col };
     return game; // same player's turn continues — they now draw as normal
   }
   if (move.type === 'revealColumn') throw new Error('already revealed this round');
@@ -161,10 +174,12 @@ function applyPlay(game, pid, move) {
       if (game.drawPile.length === 0) throw new Error('no cards left to draw');
       const card = game.drawPile.pop();
       game.holding = { card, from: 'deck' };
+      game.last = { type: 'draw', pid, from: 'deck' };
     } else if (move.from === 'burn') {
       if (game.burnPile.length === 0) throw new Error('burn pile is empty');
       const card = game.burnPile.pop();
       game.holding = { card, from: 'burn' };
+      game.last = { type: 'draw', pid, from: 'burn' };
     } else {
       throw new Error('bad draw source');
     }
@@ -176,6 +191,7 @@ function applyPlay(game, pid, move) {
   if (move.type === 'discard') {
     if (game.holding.from === 'burn') throw new Error('a burn-pile card must be swapped in');
     game.burnPile.push(game.holding.card);
+    game.last = { type: 'discard', pid };
     game.holding = null;
     advanceTurnAfterAction(game, pid);
     return game;
@@ -183,10 +199,11 @@ function applyPlay(game, pid, move) {
 
   if (move.type === 'swap') {
     const cells = game.players[pid].cells;
-    if (move.index < 0 || move.index >= cells.length) throw new Error('bad cell index');
+    if (!Number.isInteger(move.index) || move.index < 0 || move.index >= cells.length) throw new Error('bad cell index');
     const removed = cells[move.index];
     cells[move.index] = { ...game.holding.card, faceUp: true };
     game.burnPile.push({ id: removed.id, rank: removed.rank, suit: removed.suit });
+    game.last = { type: 'swap', pid, index: move.index, from: game.holding.from };
     game.holding = null;
     checkAllFaceUp(game, pid);
     advanceTurnAfterAction(game, pid);
@@ -307,6 +324,8 @@ export function startNextRound(gameIn, { seed } = {}) {
   game.lastTurnRemaining = [];
   game.holding = null;
   game.round += 1;
+  game.seq = (game.seq || 0) + 1;
+  game.last = { type: 'deal' };
   game.dealer = nextTurnIndex(game, game.dealer);
   game.turnIndex = nextTurnIndex(game, game.dealer);
   return game;

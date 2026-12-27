@@ -22,7 +22,7 @@ function playBotGame(numBots, deckCount, layout, seed, difficulties) {
 }
 
 const wins = { easy: 0, medium: 0, hard: 0 };
-const games = 300;
+const games = 3000;
 for (let i = 0; i < games; i++) {
   const difficulties = ['easy', 'medium', 'hard'];
   const game = playBotGame(3, 1, 'rows4', i * 7 + 1, difficulties);
