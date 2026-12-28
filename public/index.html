@@ -38,8 +38,13 @@
 
   <div class="menu">
     <button id="btn-continue" class="btn btn-gold hidden">Continue game<small id="continue-sub"></small></button>
+    <button id="btn-rejoin" class="btn btn-gold hidden">Back to your friends’ game<small id="rejoin-sub"></small></button>
     <button id="btn-quick" class="btn btn-gold">Play now<small id="quick-sub"></small></button>
-    <button class="btn btn-glass" data-go="screen-setup">Choose your opponents</button>
+    <div class="tiles">
+      <button class="tile" data-go="screen-daily"><span>📅</span><b>Daily Deal</b><small id="daily-sub"></small></button>
+      <button class="tile" data-go="screen-court"><span>🏰</span><b>The Court</b><small id="court-sub"></small></button>
+    </div>
+    <button class="btn btn-glass" data-go="screen-setup">Opponents &amp; modes</button>
     <button id="btn-friends" class="btn btn-glass">Play with friends</button>
     <div class="menu-row">
       <button class="btn btn-link" data-go="screen-howto">How to play</button>
@@ -53,6 +58,9 @@
 <main id="screen-setup" class="screen hidden">
   <header class="page-head"><button class="icon-btn back" aria-label="Back">‹</button><h2>New game</h2></header>
   <div class="page">
+    <h3>Mode</h3>
+    <div id="opt-mode" class="segmented"></div>
+    <p id="mode-blurb" class="muted"></p>
     <h3>Difficulty</h3>
     <div id="opt-difficulty" class="choices"></div>
     <h3>Opponents</h3>
@@ -62,6 +70,33 @@
     <h3>Turn timer</h3>
     <div id="opt-timer" class="segmented"></div>
     <button id="btn-start-solo" class="btn btn-gold">Deal the cards</button>
+  </div>
+</main>
+
+<!-- DAILY DEAL -->
+<main id="screen-daily" class="screen hidden">
+  <header class="page-head"><button class="icon-btn back" aria-label="Back">‹</button><h2>Daily Deal</h2></header>
+  <div class="page" id="daily"></div>
+</main>
+
+<!-- THE COURT -->
+<main id="screen-court" class="screen hidden">
+  <header class="page-head"><button class="icon-btn back" aria-label="Back">‹</button><h2>Climb the court</h2></header>
+  <div class="page" id="court"></div>
+</main>
+
+<!-- A FRIENDS' TABLE -->
+<main id="screen-club" class="screen hidden">
+  <header class="page-head"><button class="icon-btn back" aria-label="Back">‹</button><h2 id="club-name">Your table</h2></header>
+  <div class="page">
+    <div class="code-card">
+      <span>Table code</span>
+      <strong id="club-code"></strong>
+      <button id="club-invite" class="btn btn-glass small">Invite friends</button>
+    </div>
+    <button id="club-play" class="btn btn-gold">Play at this table</button>
+    <div id="club-body"></div>
+    <button id="club-leave" class="btn btn-link">Remove from my list</button>
   </div>
 </main>
 
@@ -75,6 +110,14 @@
     <div class="or"><span>or join one</span></div>
     <input id="friend-code" class="field code" placeholder="CODE" maxlength="8" autocapitalize="characters" autocomplete="off">
     <button id="btn-join" class="btn btn-glass">Join room</button>
+
+    <h3>Your tables</h3>
+    <p class="muted">A table is a group that keeps score: monthly season, head-to-head and a champion’s crown.</p>
+    <div id="club-list" class="club-list"></div>
+    <input id="club-new" class="field" placeholder="Name a new table" maxlength="24" autocomplete="off">
+    <button id="btn-club-create" class="btn btn-glass">Start a table</button>
+    <input id="club-join" class="field code" placeholder="TABLE CODE" maxlength="6" autocapitalize="characters" autocomplete="off">
+    <button id="btn-club-join" class="btn btn-glass">Join a table</button>
   </div>
 </main>
 
@@ -89,6 +132,8 @@
     </div>
     <ul id="lobby-players" class="player-list"></ul>
     <div id="lobby-host-settings">
+      <h3>Mode</h3>
+      <div id="lobby-mode" class="segmented"></div>
       <h3>Your hand</h3>
       <div id="lobby-layout" class="segmented"></div>
       <h3>Turn timer</h3>
@@ -170,6 +215,8 @@
     <article><h3>Pairs cancel</h3><div class="demo" data-demo="pair"></div><p>Two matching ranks in the same column score <b>nothing</b>. Even two Queens.</p></article>
     <article><h3>Your turn</h3><p>On your first turn of a round, flip one column. Then, every turn:</p>
       <ol><li><b>Draw</b> from the deck (secret) or take the top discard (everyone saw it).</li><li><b>Swap</b> it with any card in your hand, face up or down.</li><li>A card from the deck can instead be <b>discarded</b>. A card taken from the discard pile must be used.</li></ol></article>
+    <article><h3>Royal Chaos</h3><p>Draw from the deck and discard a <b>Jack</b> to spy: turn any face-down card face up. Discard a <b>Queen</b> for a heist: trade one of your cards for a rival’s. Hands already finished can’t be touched.</p></article>
+    <article><h3>Other ways to play</h3><p><b>Blitz</b> is two crowns, six cards and a 15 second clock. The <b>Daily Deal</b> is three rounds with the same cards for everyone, lowest total wins, one try a day.</p></article>
     <article><h3>Ending a round</h3><p>When someone has every card face up, everyone else gets one last turn. Then all hands are shown and scored.</p></article>
   </div>
 </main>
@@ -189,12 +236,17 @@
     <p id="theme-name" class="muted"></p>
     <h3>Card back</h3>
     <div id="set-backs" class="backs"></div>
+    <h3>Your avatar</h3>
+    <div id="set-avatars" class="picks"></div>
+    <h3>Victory celebration</h3>
+    <div id="set-effects" class="segmented"></div>
     <h3>Opponent speed</h3>
     <div id="set-speed" class="segmented"></div>
     <div class="toggles">
       <label>Sound<input type="checkbox" id="set-sound" class="switch"></label>
       <label>Vibration<input type="checkbox" id="set-haptics" class="switch"></label>
       <label>Swap hints<input type="checkbox" id="set-hints" class="switch"></label>
+      <label>Tell me when it’s my turn<input type="checkbox" id="set-notify" class="switch"></label>
     </div>
     <button id="btn-refresh" class="btn btn-glass">Check for updates</button>
     <p class="muted credit">Kings · created by Bill Parsons<br><span id="version-label"></span></p>

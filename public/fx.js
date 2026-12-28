@@ -71,9 +71,8 @@ export function burst(x, y, { count = 26, colors = GOLD, speed = 260 } = {}) {
   kick();
 }
 
-export function confetti(count = 160) {
+export function confetti(count = 160, colors = [...GOLD, '#d92b4b', '#4267d9', '#2bb37f']) {
   if (reducedMotion()) return;
-  const colors = [...GOLD, '#d92b4b', '#4267d9', '#2bb37f'];
   for (let i = 0; i < count; i++) {
     parts.push({
       x: Math.random() * innerWidth, y: -20 - Math.random() * innerHeight * 0.6,

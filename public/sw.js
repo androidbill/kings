@@ -19,6 +19,10 @@ const CORE = [
   'solo.js',
   'online.js',
   'wordcodes.js',
+  'modes.js',
+  'unlocks.js',
+  'club.js',
+  'notify.js',
   'version.js',
   'firebase-config.js',
   'manifest.webmanifest',
@@ -50,6 +54,12 @@ self.addEventListener('activate', (e) => {
 });
 
 // Network-first for same-origin (always fresh when online), cache fallback for offline.
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+    .then((list) => (list[0] ? list[0].focus() : self.clients.openWindow('./'))));
+});
+
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET') return;

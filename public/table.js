@@ -1,22 +1,21 @@
 // The game table: lays out the seats and piles, animates every action for every
 // player, and shows the scoring screens. It only draws state; the solo and online
 // controllers own the rules.
-import { currentPlayer, layoutCols, visibleScore, rankValue } from './rules.js';
+import { currentPlayer, layoutCols, visibleScore, rankValue, canSpy, canHeist } from './rules.js';
 import { makeCard, setCard } from './cards.js';
 import { flyCard, clearFlights, announce, clearBanner, showKing, burstAt, confetti, sleep, reducedMotion } from './fx.js';
 import { play, buzz } from './audio.js';
 import { recordRound, recordGame, getProfile, rankFor } from './profile.js';
 
 const $ = (id) => document.getElementById(id);
-const LIVES = 4;
 const rect = (el) => el?.getBoundingClientRect();
 const isLive = (g) => g.phase === 'play' || g.phase === 'lastTurn';
 const topOf = (g) => g.burnPile[g.burnPile.length - 1] || null;
 
-export function livesHtml(lives) {
+export function livesHtml(lives, max = 4, cracked = false) {
   let out = '';
-  for (let i = 0; i < LIVES; i++) {
-    out += `<svg class="life ${i < lives ? 'on' : ''}" viewBox="0 0 24 18"><path d="M2 15L1 3l6 5 5-7 5 7 6-5-1 12z"/><rect x="2" y="15.5" width="20" height="2.5" rx="1"/></svg>`;
+  for (let i = 0; i < max; i++) {
+    out += `<svg class="life ${i < lives ? 'on' : ''} ${cracked && i === lives ? 'cracked' : ''}" viewBox="0 0 24 18"><path d="M2 15L1 3l6 5 5-7 5 7 6-5-1 12z"/><rect x="2" y="15.5" width="20" height="2.5" rx="1"/></svg>`;
   }
   return `<span class="lives" aria-label="${lives} lives">${out}</span>`;
 }
@@ -26,6 +25,7 @@ export function avatarEl(info) {
   el.className = 'avatar';
   el.style.setProperty('--h', info.hue ?? 42);
   el.textContent = info.icon || (info.name || '?').trim().charAt(0).toUpperCase() || '?';
+  if (info.champ) el.classList.add('champ-avatar');
   return el;
 }
 
@@ -39,7 +39,7 @@ function columnInfo(cells, cols, c) {
 }
 const isPair = (cells, cols, c) => cells[c].faceUp && cells[c + cols].faceUp && cells[c].rank === cells[c + cols].rank;
 
-export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, getHints }) {
+export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, getHints, getEffect, onBanked }) {
   let view = null;        // the view currently on screen
   let shown = null;       // its game
   let structureKey = '';
@@ -50,6 +50,8 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
   let lastTick = 0;
   let celebrated = new Set();
   let peeking = false;
+  let heistFrom = null;   // which of my cards I've offered up in a heist
+  let brink = false;      // was I ever down to my last crown this game
 
   const dur = (ms) => (reducedMotion() || document.hidden ? 0 : getSpeed() === 'instant' ? ms * 0.45 : ms);
   const who = (pid) => (pid === view.myId ? 'You' : view.names[pid]?.short || view.names[pid]?.name || '?');
@@ -72,6 +74,7 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
       cell.className = 'cell';
       const card = makeCard();
       cell.appendChild(card);
+      if (!mine) cell.addEventListener('click', () => tapRival(container.dataset.pid, i));
       if (mine) {
         cell.type = 'button';
         cell.setAttribute('aria-label', `Card ${i + 1}`);
@@ -103,6 +106,7 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
       const held = makeCard('seat-held-card');
       el.querySelector('.seat-held').appendChild(held);
       opponents.appendChild(el);
+      el.querySelector('.grid').dataset.pid = pid;
       seats[pid] = { root: el, cells: makeGrid(el.querySelector('.grid'), cols, false), heldWrap: el.querySelector('.seat-held'), held };
     }
     const me = $('me');
@@ -172,8 +176,9 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
       : ($('screen-game').classList.contains('tight') && info.short) || info.name || '?';
     const sub = el.querySelector('.plate-sub');
     if (p.out) sub.textContent = 'Out of the game';
-    else if (info.left) sub.textContent = 'Away — auto playing';
-    else sub.innerHTML = livesHtml(p.lives);
+    else if (info.left) sub.textContent = view.allDay ? 'Away' : 'Away — auto playing';
+    else if (game.roundLimit) sub.textContent = `Total ${p.total}`;
+    else sub.innerHTML = livesHtml(p.lives, game.startLives);
     el.querySelector('.plate-score').textContent = visibleScore(p.cells, game.layout).total;
   }
 
@@ -216,14 +221,18 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
     const live = isLive(game);
     const mine = live && turn === view.myId && !me.out;
     const needReveal = mine && !game.revealed[view.myId];
-    const canDraw = mine && !needReveal && !game.holding;
+    const power = mine ? game.power?.type : null;
+    const canDraw = mine && !needReveal && !game.holding && !power;
     const holding = mine && !!game.holding;
+    if (power !== 'heist') heistFrom = null;
 
     const screen = $('screen-game');
     screen.classList.toggle('my-turn', mine);
     screen.classList.toggle('revealing', needReveal);
     screen.classList.toggle('holding', holding);
     screen.classList.toggle('ended', !live);
+    screen.classList.toggle('targeting', !!power);
+    screen.classList.toggle('peril', live && onBrink(game, view.myId));
 
     deckEl.classList.toggle('ready', canDraw);
     deckEl.disabled = !canDraw;
@@ -233,7 +242,8 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
     discardEl.disabled = !(canTake || canDiscard);
 
     seats[view.myId].cells.forEach(({ cell }, i) => {
-      const enabled = needReveal || holding;
+      const enabled = needReveal || holding || power === 'heist' || (power === 'spy' && canSpy(game, view.myId, view.myId, i));
+      cell.classList.toggle('picked', power === 'heist' && heistFrom === i);
       cell.disabled = !enabled;
       cell.classList.toggle('ready', enabled);
       const tag = cell.querySelector('.cell-tag');
@@ -248,7 +258,13 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
       seat.root.classList.toggle('active', live && turn === pid);
       seat.root.classList.toggle('out', game.players[pid].out);
       seat.root.classList.toggle('caller', game.caller === pid);
+      if (pid === view.myId) continue;
+      seat.root.classList.toggle('peril', live && onBrink(game, pid));
+      seat.cells.forEach(({ cell }, i) => cell.classList.toggle('targetable',
+        (power === 'spy' && canSpy(game, view.myId, pid, i)) || (power === 'heist' && heistFrom !== null && canHeist(game, view.myId, pid))));
     }
+    $('discard-btn').textContent = power ? 'Keep the peace' : 'Discard it';
+    if (power) $('discard-btn').classList.remove('hidden');
     const chips = seats[view.myId].chips;
     chips.forEach((chip, c) => {
       const info = columnInfo(me.cells, cols, c);
@@ -256,7 +272,7 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
       chip.className = `chip ${info.pair ? 'pair' : ''} ${info.partial ? 'partial' : ''}`;
     });
 
-    $('round-pill').textContent = `Round ${game.round}`;
+    $('round-pill').textContent = game.roundLimit ? `Round ${game.round} of ${game.roundLimit}` : `Round ${game.round}`;
     $('hint').textContent = hintText(game, me, turn);
     $('hint').classList.toggle('mine', mine);
   }
@@ -279,7 +295,9 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
     if (me.out) return 'You’re out — watching the rest of the game';
     if (!isLive(game)) return game.phase === 'gameOver' ? 'Game over' : 'Round over';
     const last = game.phase === 'lastTurn';
-    if (turn !== view.myId) return `${view.names[turn]?.name || '?'} is playing…`;
+    if (turn !== view.myId) return `${view.names[turn]?.name || '?'} is ${game.power ? 'using a royal power' : 'playing'}…`;
+    if (game.power?.type === 'spy') return 'Spy! Tap any face-down card to turn it over';
+    if (game.power?.type === 'heist') return heistFrom === null ? 'Heist! Pick one of your cards to give away' : 'Now tap a rival’s card to take it';
     const tail = last ? ' · final turn!' : '';
     if (!game.revealed[view.myId]) return `Tap a column to flip it over${tail}`;
     if (!game.holding) return `Draw from the deck or take the discard${tail}`;
@@ -298,11 +316,28 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
     paintControls(game);
   }
 
+  const onBrink = (game, pid) => !game.roundLimit && !game.players[pid].out && game.players[pid].lives === 1 && game.startLives > 1;
+
   // ------------------------------------------------------------ input
+  function tapRival(pid, i) {
+    if (!view || running) return;
+    const g = view.game;
+    if (currentPlayer(g) !== view.myId || !isLive(g) || !g.power) return;
+    if (g.power.type === 'spy' && canSpy(g, view.myId, pid, i)) { buzz(12); onMove({ type: 'spy', target: pid, index: i }); }
+    else if (g.power.type === 'heist' && heistFrom !== null && canHeist(g, view.myId, pid)) {
+      buzz(12);
+      onMove({ type: 'heist', index: heistFrom, target: pid, targetIndex: i });
+    }
+  }
   function tapCell(i) {
     if (!view || running) return;
     const g = view.game;
     if (currentPlayer(g) !== view.myId || !isLive(g)) return;
+    if (g.power) {
+      if (g.power.type === 'heist') { heistFrom = i; buzz(10); paintControls(g); }
+      else if (canSpy(g, view.myId, view.myId, i)) { buzz(12); onMove({ type: 'spy', target: view.myId, index: i }); }
+      return;
+    }
     if (!g.revealed[view.myId]) { buzz(12); onMove({ type: 'revealColumn', col: i % layoutCols(g.layout) }); }
     else if (g.holding) { buzz(12); onMove({ type: 'swap', index: i }); }
   }
@@ -315,21 +350,107 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
     if (!view || running) return;
     const g = view.game;
     buzz(10);
+    if (g.power) return; // the pile can't be used while a power is waiting
     if (g.holding) onMove({ type: 'discard' });
     else onMove({ type: 'draw', from: 'burn' });
   }
   deckEl.addEventListener('click', tapDeck);
   discardEl.addEventListener('click', tapDiscard);
-  $('discard-btn').addEventListener('click', tapDiscard);
+  $('discard-btn').addEventListener('click', () => {
+    if (view?.game.power) { if (!running) onMove({ type: 'skipPower' }); } else tapDiscard();
+  });
   // Knocked out of a solo game: the obvious next step is a new one.
-  const knockedOut = () => view.mode === 'solo' && view.game.players[view.myId].out && view.game.phase === 'roundEnd';
+  const knockedOut = () => view.mode === 'solo' && view.kind === 'quick' && view.game.players[view.myId].out && view.game.phase === 'roundEnd';
   $('results-peek').addEventListener('click', () => { if (knockedOut()) { onNextRound(); return; } peeking = true; $('results').classList.add('hidden'); $('results-back').classList.remove('hidden'); });
   $('results-back').addEventListener('click', () => { peeking = false; $('results').classList.remove('hidden'); $('results-back').classList.add('hidden'); });
-  $('results-next').addEventListener('click', () => { if (view.game.phase === 'gameOver' || knockedOut()) onRematch(); else onNextRound(); });
+  $('results-next').addEventListener('click', () => {
+    if (view.overAction) view.overAction.run();
+    else if (view.game.phase === 'gameOver' || knockedOut()) onRematch();
+    else onNextRound();
+  });
   $('results-home').addEventListener('click', () => onHome());
 
   // ------------------------------------------------------------ animation
-  async function animate(prev, game) {
+  // Cards that the engine turned over all at once (a locked hand, or the end of a
+  // round) are held back here and flipped one by one.
+  function heldBack(prev, game) {
+    const action = game.last || {};
+    const list = [];
+    if (action.type === 'deal') return list;
+    for (const pid of view.order) {
+      game.players[pid].cells.forEach((cell, i) => {
+        if (!cell.faceUp || prev.players[pid].cells[i].faceUp) return;
+        if (action.type === 'swap' && pid === action.pid && i === action.index) return;
+        if (action.type === 'reveal' && pid === action.pid && i % layoutCols(game.layout) === action.col) return;
+        if (action.type === 'spy' && pid === action.target && i === action.index) return;
+        if (action.type === 'heist') return;
+        list.push({ pid, i });
+      });
+    }
+    return list;
+  }
+
+  async function animate(prev, final) {
+    const gen = generation;
+    const hidden = heldBack(prev, final);
+    let game = final;
+    if (hidden.length) {
+      game = JSON.parse(JSON.stringify(final));
+      for (const { pid, i } of hidden) game.players[pid].cells[i].faceUp = false;
+    }
+    await act(prev, game);
+    if (gen !== generation) return;
+    if (hidden.length) await showdown(prev, game, final, hidden);
+    if (gen !== generation) return;
+    await effects(prev, final);
+  }
+
+  async function showdown(prev, game, final, hidden) {
+    const gen = generation;
+    for (const [step, { pid, i }] of hidden.entries()) {
+      const { cell, card } = seats[pid].cells[i];
+      const last = step === hidden.length - 1;
+      if (last) { cell.classList.add('tease'); await sleep(dur(650)); cell.classList.remove('tease'); }
+      if (gen !== generation) return;
+      game.players[pid].cells[i] = final.players[pid].cells[i];
+      setCard(card, game.players[pid].cells[i]);
+      play('rise', step);
+      buzz(last ? 30 : 8);
+      paintPlate(pid === view.myId ? $('my-plate') : seats[pid].root.querySelector('.plate'), pid, game);
+      paintControls(game);
+      await sleep(dur(last ? 600 : 300));
+    }
+  }
+
+  // Round's end: each score counts up, safest first, so the loser is found last.
+  async function tally(game) {
+    const gen = generation;
+    const scores = game.lastRoundScores;
+    if (!scores) return;
+    const order = view.order.filter((p) => scores[p] !== undefined && seats[p]).sort((a, b) => scores[a] - scores[b]);
+    const worst = Math.max(...order.map((p) => scores[p]));
+    const plate = (pid) => (pid === view.myId ? $('my-plate') : seats[pid].root.querySelector('.plate'));
+    for (const [n, pid] of order.entries()) {
+      const el = plate(pid);
+      const value = el.querySelector('.plate-score');
+      const loses = !game.roundLimit && scores[pid] === worst;
+      if (loses) await sleep(dur(500));
+      if (gen !== generation) return;
+      el.classList.add('tally');
+      for (let k = 1; k <= 8 && dur(1); k++) { value.textContent = Math.round((scores[pid] * k) / 8); await sleep(dur(35)); }
+      value.textContent = scores[pid];
+      if (loses) {
+        el.classList.add('doomed');
+        play('crack');
+        buzz([90, 40, 90]);
+        burstAt(el, { count: 30, colors: ['#ff6b6b', '#ffb3b3', '#7a0f1f'] });
+      } else play('rise', n * 2);
+      await sleep(dur(loses ? 900 : 260));
+    }
+    for (const pid of order) plate(pid).classList.remove('tally', 'doomed');
+  }
+
+  async function act(prev, game) {
     const gen = generation;
     const action = game.last || {};
     const pid = action.pid;
@@ -382,12 +503,34 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
       unhide(target);
       unhide(discardCard);
       paintPiles(game);
+    } else if (action.type === 'heist' && seat) {
+      const mineCell = seat.cells[action.index].card;
+      const theirCell = seats[action.target].cells[action.targetIndex].card;
+      const a = prev.players[pid].cells[action.index];
+      const b = prev.players[action.target].cells[action.targetIndex];
+      const from = rect(mineCell), to = rect(theirCell);
+      announce('Heist!', `${who(pid)} traded with ${action.target === view.myId ? 'you' : who(action.target)}`, 'red', 1400);
+      play('power');
+      paint(game);
+      hide(mineCell); hide(theirCell);
+      await Promise.all([
+        fly({ from, to, card: a.faceUp ? a : null, duration: 750, lift: 1.6 }),
+        fly({ from: to, to: from, card: b.faceUp ? b : null, duration: 750, lift: 1.6 }),
+      ]);
+      unhide(mineCell); unhide(theirCell);
+    } else if (action.type === 'spy' && seat) {
+      announce('Spy!', `${who(pid)} peeked at ${action.target === pid ? 'a hidden card' : action.target === view.myId ? 'your hand' : `${who(action.target)}’s hand`}`, 'gold', 1400);
+      play('power');
+      await sleep(dur(500));
+      paint(game);
+      burstAt(seats[action.target].cells[action.index].cell, { count: 20 });
+      play('flip');
+      await sleep(dur(500));
     } else {
       paint(game);
       if (action.type === 'reveal') { play('flip'); await sleep(dur(330)); }
     }
     if (gen !== generation) return;
-    await effects(prev, game);
   }
 
   async function deal(game) {
@@ -399,7 +542,11 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
     const count = game.players[order[0]].cells.length;
     for (let i = 0; i < count; i++) for (const p of order) cards.push(seats[p].cells[i].card);
     cards.forEach((c) => { c.style.visibility = 'hidden'; });
-    announce(`Round ${game.round}`, 'Lowest hand wins', 'gold', 1300);
+    const me = game.players[view.myId];
+    if (game.round === 1) brink = false;
+    if (onBrink(game, view.myId)) { brink = true; announce('Last crown!', 'Lose this round and you’re out', 'red', 1500); }
+    else if (game.roundLimit && game.round === game.roundLimit) announce('Final round', me.total === Math.min(...view.order.map((p) => game.players[p].total)) ? 'You’re in front. Hold on.' : 'All still to play for', 'gold', 1500);
+    else announce(`Round ${game.round}`, 'Lowest hand wins', 'gold', 1300);
     const step = Math.min(55, 900 / cards.length);
     const from = rect(deckCard);
     await Promise.all(cards.map(async (card, i) => {
@@ -460,7 +607,29 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
       play('turn');
       buzz(35);
     }
+    const called = callOut(prev, game);
+    if (called && !(game.caller && !prev.caller)) { announce(called[0], called[1], 'gold', 1500); play('pair'); pause = Math.max(pause, 900); }
     if (pause) await sleep(dur(pause));
+  }
+
+  // A shout for the moments worth remembering. Only about your own hand.
+  function callOut(prev, game) {
+    const me = game.players[view.myId];
+    if (!me || me.out && prev.players[view.myId].out) return null;
+    const cells = me.cells, before = prev.players[view.myId].cells;
+    const cols = layoutCols(game.layout);
+    const complete = (list) => list.every((c) => c.faceUp);
+    const kings = (list) => list.filter((c) => c.faceUp && c.rank === 'K').length;
+    const pairs = (list) => Array.from({ length: cols }, (_, c) => isPair(list, cols, c)).filter(Boolean).length;
+    if (kings(cells) >= 3 && kings(before) < 3) return ['Royal Trio!', 'Three Kings in one hand'];
+    if (pairs(cells) === cols && pairs(before) < cols) return ['Perfect pairs!', 'Every column cancels'];
+    if (complete(cells) && !complete(before)) {
+      const score = Array.from({ length: cols }, (_, c) => (isPair(cells, cols, c) ? 0 : rankValue(cells[c].rank) + rankValue(cells[c + cols].rank))).reduce((a, b) => a + b, 0);
+      if (score === 0) return ['Flawless!', 'A hand worth nothing at all'];
+      if (pairs(cells) > pairs(before)) return ['Clutch pair!', 'Your last card cancelled a column'];
+      if (score <= 3) return ['Superb!', `Only ${score} point${score > 1 ? 's' : ''}`];
+    }
+    return null;
   }
 
   // ------------------------------------------------------------ results
@@ -479,24 +648,27 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
         pairs: Array.from({ length: cols }, (_, c) => isPair(me.cells, cols, c)).filter(Boolean).length,
       }));
     }
-    const survivor = view.order.find((p) => !game.players[p].out);
     if (game.phase === 'gameOver' || me.out) {
+      const won = winnerOf(game) === view.myId;
       add(recordGame(key, {
-        won: survivor === view.myId, untouched: me.lives === LIVES,
+        won, untouched: !game.roundLimit && me.lives === game.startLives,
         hardBots: view.mode === 'solo' && view.difficulty === 'hard',
+        comeback: won && brink,
       }));
     }
     return { xp, achievements };
   }
 
   let banked = { key: '', xp: 0, achievements: [] };
+  const winnerOf = (game) => (game.phase === 'gameOver' ? game.winner : null);
 
   function showResults(game, { fresh }) {
     const over = game.phase === 'gameOver';
     const key = `${game.gid}:${game.round}`;
-    if (banked.key !== key) banked = { key, ...bankStats(game) };
-    const survivor = view.order.find((p) => !game.players[p].out);
+    if (banked.key !== key) { banked = { key, ...bankStats(game) }; onBanked(); }
+    const survivor = winnerOf(game);
     const me = game.players[view.myId];
+    const points = !!game.roundLimit;
     const scores = game.lastRoundScores || {};
     const played = view.order.filter((p) => scores[p] !== undefined).sort((a, b) => scores[a] - scores[b]);
     const worst = Math.max(...played.map((p) => scores[p]));
@@ -505,9 +677,15 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
     const iLost = scores[view.myId] === worst;
 
     let title, sub;
-    if (over) {
+    if (over && points) {
+      title = survivor === view.myId ? 'The day is yours!' : survivor ? `${who(survivor)} wins the day` : 'Honours even';
+      sub = `You scored ${me.total} over ${game.roundLimit} rounds`;
+    } else if (over) {
       title = survivor === view.myId ? 'Long live the King!' : survivor ? `${who(survivor)} takes the crown` : 'The throne stands empty';
-      sub = survivor === view.myId ? 'You outlasted the whole court' : survivor ? 'Better luck next time' : 'Everyone fell in the same round';
+      sub = survivor === view.myId ? (brink ? 'Back from your last crown!' : 'You outlasted the whole court') : survivor ? 'Better luck next time' : 'Everyone fell in the same round';
+    } else if (points) {
+      title = scores[view.myId] === best ? 'Round is yours!' : iLost ? 'A costly round' : 'On you go';
+      sub = `Round ${game.round} of ${game.roundLimit} · lowest total wins`;
     } else {
       title = scores[view.myId] === undefined ? `Round ${game.round}` : iLost ? 'You lose a crown' : scores[view.myId] === best ? 'Round is yours!' : 'You survive';
       sub = `Round ${game.round} · highest hand loses a life`;
@@ -523,13 +701,13 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
     played.forEach((pid, i) => {
       const p = game.players[pid];
       const row = document.createElement('div');
-      row.className = `result-row ${scores[pid] === worst ? 'loser' : ''} ${pid === view.myId ? 'mine' : ''} ${over && pid === survivor ? 'champ' : ''}`;
+      row.className = `result-row ${!points && scores[pid] === worst ? 'loser' : ''} ${pid === view.myId ? 'mine' : ''} ${over && pid === survivor ? 'champ' : ''}`;
       row.style.setProperty('--i', i);
       const columns = Array.from({ length: cols }, (_, c) => {
         const info = columnInfo(p.cells, cols, c);
         return `<span class="chip ${info.pair ? 'pair' : ''}">${info.pair ? '✓' : info.text}</span>`;
       }).join('');
-      row.innerHTML = `<div class="result-who"><span class="result-name"></span>${livesHtml(p.lives)}<span class="result-cols">${columns}</span></div><span class="result-score">${scores[pid]}</span>`;
+      row.innerHTML = `<div class="result-who"><span class="result-name"></span>${points ? `<span class="result-total">Total ${p.total}</span>` : livesHtml(p.lives, game.startLives, fresh && scores[pid] === worst)}<span class="result-cols">${columns}</span></div><span class="result-score">${scores[pid]}</span>`;
       row.querySelector('.result-name').textContent = who(pid);
       row.prepend(avatarEl(view.names[pid] || {}));
       rows.appendChild(row);
@@ -542,16 +720,16 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
       ${banked.achievements.map((a) => `<div class="unlock">🏅 <b>${a.name}</b> — ${a.desc}</div>`).join('')}`;
 
     const next = $('results-next');
-    next.textContent = over ? (view.mode === 'solo' ? 'Play again' : 'Rematch') : knockedOut() ? 'Play again' : 'Next round';
+    next.textContent = view.overAction?.label || (over ? (view.mode === 'solo' ? 'Play again' : 'Rematch') : knockedOut() ? 'Play again' : 'Next round');
     $('results-peek').textContent = knockedOut() ? 'Watch the finish' : 'See the table';
     next.classList.toggle('hidden', !view.canAdvance);
     $('results-wait').classList.toggle('hidden', view.canAdvance);
-    $('results-home').textContent = over || me.out ? 'Back to menu' : 'Quit game';
+    $('results-home').textContent = over || me.out ? 'Back to menu' : view.kind === 'daily' ? 'Save and exit' : 'Quit game';
 
     if (!peeking) panel.classList.remove('hidden');
     $('results-back').classList.toggle('hidden', !peeking);
     if (!fresh) return;
-    if (over && survivor === view.myId) { play('win'); confetti(220); buzz([60, 40, 60, 40, 160]); }
+    if (over && survivor === view.myId) { play('win'); confetti(220, getEffect()); buzz([60, 40, 60, 40, 160]); }
     else if (over) play('lose');
     else if (iLost) { play('life'); buzz(120); }
     else play('coin');
@@ -589,12 +767,22 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
 
       if (ended) {
         const justEnded = !!prev && isLive(prev);
-        if (justEnded) { clearBanner(); await sleep(reducedMotion() ? 600 : 1700); }
+        if (justEnded) {
+          clearBanner();
+          await tally(g);
+          await sleep(reducedMotion() ? 600 : 700);
+        }
         if (gen !== generation) return;
         showResults(g, { fresh: justEnded });
       }
     }
   }
+
+  // A heartbeat while it's your turn with one crown left.
+  setInterval(() => {
+    const screen = $('screen-game');
+    if (!document.hidden && !screen.classList.contains('hidden') && screen.classList.contains('peril') && screen.classList.contains('my-turn')) play('heart');
+  }, 1300);
 
   return {
     update(v) {
@@ -640,6 +828,8 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
       view = shown = null;
       structureKey = '';
       banked = { key: '', xp: 0, achievements: [] };
+      heistFrom = null;
+      brink = false;
       hideResults();
       clearFlights();
       clearBanner();

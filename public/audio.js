@@ -85,12 +85,17 @@ const EFFECTS = {
   tick: () => tone(1150, { dur: 0.05, type: 'square', gain: 0.05 }),
   coin: () => { tone(1245, { dur: 0.08, gain: 0.12 }); tone(1661, { at: 0.06, dur: 0.18, gain: 0.12 }); },
   king: () => sample('king'),
+  // Each card turned in a showdown sounds a step higher than the last.
+  rise: (step = 0) => { swish({ dur: 0.1, from: 900, to: 3000 }); tone(330 * 2 ** (step / 12), { at: 0.05, dur: 0.22, type: 'triangle', gain: 0.18 }); },
+  heart: () => { tone(62, { dur: 0.13, gain: 0.5, to: 45 }); tone(55, { at: 0.2, dur: 0.16, gain: 0.35, to: 40 }); },
+  crack: () => { swish({ dur: 0.07, from: 6000, to: 2500, gain: 0.5 }); swish({ at: 0.09, dur: 0.2, from: 3000, to: 300, gain: 0.4 }); tone(110, { at: 0.05, dur: 0.4, type: 'sawtooth', gain: 0.14, to: 40 }); },
+  power: () => [523, 740, 1047, 1480].forEach((f, i) => tone(f, { at: i * 0.05, dur: 0.25, type: 'square', gain: 0.05 })),
   turn: () => sample('turn'),
 };
 
-export function play(name) {
+export function play(name, arg) {
   if (!enabled || !ctx || ctx.state !== 'running') return;
-  try { EFFECTS[name]?.(); } catch { /* audio is never worth crashing over */ }
+  try { EFFECTS[name]?.(arg); } catch { /* audio is never worth crashing over */ }
 }
 
 export function buzz(pattern) {

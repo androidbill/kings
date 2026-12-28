@@ -13,6 +13,8 @@ export const THEMES = [
   { id: 'cyberpunk', name: 'Cyberpunk', desc: 'Yellow, magenta + ink', felt1: '#1a0a2e', felt2: '#0d0517', gold: '#fbbf24', goldDark: '#ec4899' },
   { id: 'voltage', name: 'Voltage', desc: 'Electric blue + neon yellow', felt1: '#04263d', felt2: '#021a2b', gold: '#eab308', goldDark: '#0ea5e9' },
   { id: 'monochrome', name: 'Monochrome', desc: 'Ink, slate + silver', felt1: '#1c1f24', felt2: '#101215', gold: '#cbd5e1', goldDark: '#64748b' },
+  { id: 'throne', name: 'Throne Room', desc: 'Oxblood + old gold', felt1: '#3b1208', felt2: '#1c0703', gold: '#f2c14e', goldDark: '#8a5a12', lock: { rung: 6 } },
+  { id: 'obsidian', name: 'Obsidian', desc: 'Black glass + ember', felt1: '#17131a', felt2: '#08060a', gold: '#ff8a3d', goldDark: '#9a2c0b', lock: { xp: 2000 } },
 ];
 
 export function themeById(id) {

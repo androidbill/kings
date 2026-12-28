@@ -1,5 +1,5 @@
-import { botActMove } from '../public/bot.js';
-import { decksFor, gridSize, newGame, applyMove, startNextRound, currentPlayer, playerScore, visibleScore, layoutCols } from '../public/rules.js';
+import { botActMove, pickBotMove } from '../public/bot.js';
+import { decksFor, gridSize, newGame, applyMove, startNextRound, currentPlayer, playerScore, visibleScore, layoutCols, canSpy, placings } from '../public/rules.js';
 
 function randInt(n) { return Math.floor(Math.random() * n); }
 
@@ -181,6 +181,41 @@ for (const difficulty of ['medium', 'hard']) {
   game.holding = { card: { id: 'h', rank: '5', suit: 'H' }, from: 'deck' };
   const move = botActMove(game, 'a', difficulty);
   check(move.type === 'discard', `${difficulty} bot keeps its pairs, got ${JSON.stringify(move)}`);
+}
+
+// bot-driven games in every mode finish, keep the deck intact and use both powers
+{
+  const used = { spy: 0, heist: 0, skip: 0 };
+  for (let seed = 1; seed <= 150; seed++) {
+    const ids = ['a', 'b', 'c', 'd'].slice(0, 2 + (seed % 3));
+    const mode = [{ chaos: true }, { lives: 2 }, { roundLimit: 3 }][seed % 3];
+    let game = newGame({ playerIds: ids, deckCount: 2, layout: 'rows3', seed, ...mode });
+    let moves = 0;
+    while (game.phase !== 'gameOver' && moves++ < 8000) {
+      if (game.phase === 'roundEnd') { game = startNextRound(game, { seed: seed + moves }); continue; }
+      const pid = currentPlayer(game);
+      game = applyMove(game, pid, pickBotMove(game, pid, ['easy', 'medium', 'hard'][seed % 3], moves % 300 > 200));
+      if (used[game.last.type] !== undefined) used[game.last.type]++;
+      const total = game.drawPile.length + game.burnPile.length + (game.holding ? 1 : 0)
+        + game.order.reduce((n, p) => n + (game.players[p].out ? 0 : game.players[p].cells.length), 0);
+      check(game.players[ids[0]].out || game.order.some((p) => game.players[p].out) || total === 104, `card count stays 104, got ${total}`);
+    }
+    check(game.phase === 'gameOver', `mode game ${seed} finished`);
+    if (mode.roundLimit) check(game.round === 3, `points game lasts 3 rounds, got ${game.round}`);
+    const places = placings(game);
+    check(ids.every((p) => places[p] >= 1 && places[p] <= ids.length), 'everyone has a placing');
+    if (game.winner) check(places[game.winner] === 1, 'winner is placed first');
+  }
+  check(used.spy && used.heist, `both powers were used: ${JSON.stringify(used)}`);
+}
+
+// you can't spy on the last hidden card of a rival
+{
+  const game = newGame({ playerIds: ['a', 'b'], deckCount: 1, layout: 'rows3', seed: 9, chaos: true });
+  game.players.b.cells = game.players.b.cells.map((c, i) => ({ ...c, faceUp: i !== 0 }));
+  check(!canSpy(game, 'a', 'b', 0), 'cannot finish a rival hand by spying');
+  game.players.b.cells[1].faceUp = false;
+  check(canSpy(game, 'a', 'b', 0), 'can spy when the rival keeps another hidden card');
 }
 
 if (failures) {

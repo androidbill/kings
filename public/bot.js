@@ -2,12 +2,19 @@
 // and it only reads what a human could: its own face-up cells, the card it drew,
 // the discard pile and (hard only) everyone else's face-up cards. It never peeks at
 // the draw pile or a face-down card.
-import { rankValue, RANKS, SUITS, layoutCols } from './rules.js';
+import { rankValue, RANKS, SUITS, layoutCols, canSpy, canHeist } from './rules.js';
 
 const AVERAGE = 6.2; // mean value of an unseen card from a full deck
 
+// Every bit of bot randomness goes through this, so the Daily Deal can seed it and
+// give everyone the same opponents.
+let random = Math.random;
+// A character's quirks: `burn` is how good the discard has to be before they take
+// it, `noise` is how much they second-guess their own judgement.
+let quirks = {};
+
 function unseenAverage(game, pid, difficulty) {
-  if (difficulty === 'easy') return AVERAGE + (Math.random() * 3 - 1.5);
+  if (difficulty === 'easy') return AVERAGE + (random() * 3 - 1.5);
 
   const counts = {};
   for (const r of RANKS) counts[r] = SUITS.length * game.deckCount;
@@ -50,7 +57,8 @@ function bestSwap(game, pid, rank, difficulty) {
     // Sharp bots value information: at equal gain, turning an unknown card over is
     // better than shuffling a known one.
     if (difficulty !== 'easy' && !cell.faceUp) score += 0.3;
-    if (difficulty === 'easy') score += Math.random() * 14 - 7;
+    if (difficulty === 'easy') score += random() * 14 - 7;
+    if (quirks.noise) score += (random() * 2 - 1) * quirks.noise;
     if (score > best.score) best = { index, gain, score };
   });
   return best;
@@ -58,7 +66,7 @@ function bestSwap(game, pid, rank, difficulty) {
 
 export function botRevealMove(game, pid, difficulty) {
   const cols = layoutCols(game.layout);
-  const col = difficulty === 'hard' ? Math.floor(cols / 2) : Math.floor(Math.random() * cols);
+  const col = difficulty === 'hard' ? Math.floor(cols / 2) : Math.floor(random() * cols);
   return { type: 'revealColumn', col };
 }
 
@@ -66,7 +74,7 @@ export function botDrawMove(game, pid, difficulty) {
   const burnTop = game.burnPile[game.burnPile.length - 1];
   if (!burnTop) return { type: 'draw', from: 'deck' };
   const { gain } = bestSwap(game, pid, burnTop.rank, difficulty);
-  const threshold = difficulty === 'easy' ? 3.5 : 2;
+  const threshold = quirks.burn ?? (difficulty === 'easy' ? 3.5 : 2);
   const deckDry = !game.drawPile.length && game.burnPile.length <= 1;
   return { type: 'draw', from: gain > threshold || deckDry ? 'burn' : 'deck' };
 }
@@ -93,7 +101,36 @@ export function botActMove(game, pid, difficulty, forceProgress = false) {
   return { type: 'swap', index: best.index };
 }
 
-export function pickBotMove(game, pid, difficulty, forceProgress = false) {
+// Chaos powers. Spying turns over one of the bot's own cards; a heist only happens
+// when the cards it can see say it comes out ahead.
+export function botPowerMove(game, pid, difficulty) {
+  const cells = game.players[pid].cells;
+  if (game.power.type === 'spy') {
+    const hidden = cells.map((_, i) => i).filter((i) => canSpy(game, pid, pid, i));
+    if (!hidden.length) return { type: 'skipPower' };
+    return { type: 'spy', target: pid, index: hidden[Math.floor(random() * hidden.length)] };
+  }
+  const cols = layoutCols(game.layout);
+  const unseen = unseenAverage(game, pid, difficulty);
+  let best = null;
+  for (const target of game.order) {
+    if (!canHeist(game, pid, target)) continue;
+    game.players[target].cells.forEach((theirs, targetIndex) => {
+      if (!theirs.faceUp) return;
+      cells.forEach((mine, index) => {
+        if (!mine.faceUp) return;
+        const gain = swapGain(cells, cols, index, theirs.rank, unseen);
+        if (gain > 1 && (!best || gain > best.gain)) best = { gain, move: { type: 'heist', index, target, targetIndex } };
+      });
+    });
+  }
+  return best ? best.move : { type: 'skipPower' };
+}
+
+export function pickBotMove(game, pid, difficulty, forceProgress = false, rng = Math.random, style = {}) {
+  random = rng;
+  quirks = style;
+  if (game.power) return botPowerMove(game, pid, difficulty);
   if (!game.revealed[pid]) return botRevealMove(game, pid, difficulty);
   if (!game.holding) return botDrawMove(game, pid, difficulty);
   return botActMove(game, pid, difficulty, forceProgress);

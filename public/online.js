@@ -2,18 +2,22 @@
 // that solo play works with no connection at all.
 import { firebaseConfig } from './firebase-config.js';
 import { WORD_CODES } from './wordcodes.js';
-import { newGame, applyMove, startNextRound, currentPlayer, decksFor } from './rules.js';
+import { newGame, applyMove, startNextRound, currentPlayer, decksFor, placings } from './rules.js';
+import { modeOf } from './modes.js';
+import { avatarIcon } from './unlocks.js';
 import { pickBotMove } from './bot.js';
+import { recordClubResult } from './club.js';
 
 const FB_APP = 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 const FB_DB = 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
 export const MAX_PLAYERS = 8;
+export const ALL_DAY = 86400; // turn length for games played across the day
 
 let backendPromise = null;
 let serverOffset = 0;
 const serverNow = () => Date.now() + serverOffset;
 
-function backend() {
+export function backend() {
   backendPromise ||= Promise.all([import(FB_APP), import(FB_DB)]).then(([appMod, fb]) => {
     const db = fb.getDatabase(appMod.initializeApp(firebaseConfig));
     fb.onValue(fb.ref(db, '.info/serverTimeOffset'), (s) => { serverOffset = s.val() || 0; });
@@ -48,6 +52,12 @@ function normalizeGame(game) {
     lastTurnRemaining: game.lastTurnRemaining || [],
     caller: game.caller || null,
     lastRoundScores: game.lastRoundScores || null,
+    power: game.power || null,
+    outOrder: game.outOrder || [],
+    winner: game.winner || null,
+    startLives: game.startLives || 4,
+    roundLimit: game.roundLimit || 0,
+    chaos: !!game.chaos,
     burnPile: game.burnPile || [],
     drawPile: game.drawPile || [],
   };
@@ -61,24 +71,25 @@ export function actingHost(room) {
   return present(room, room.hostId) ? room.hostId : presentPlayers(room)[0];
 }
 
-export async function createRoom(name, settings) {
+export async function createRoom(name, settings, { avatar = 'guest', club = null } = {}) {
   const fb = await backend();
   const me = playerId();
   let code = null;
   for (let tries = 0; tries < 30 && !code; tries++) {
     const candidate = WORD_CODES[Math.floor(Math.random() * WORD_CODES.length)];
     const snap = await fb.get(fb.at('rooms', candidate));
-    if (!snap.exists() || Date.now() - (snap.val().createdAt || 0) > 24 * 3600e3) code = candidate;
+    const old = snap.val();
+    if (!snap.exists() || Date.now() - (old.game?.turnStartedAt || old.createdAt || 0) > 48 * 3600e3) code = candidate;
   }
   if (!code) throw new Error('No free room codes right now. Try again.');
   await fb.set(fb.at('rooms', code), {
-    createdAt: Date.now(), hostId: me, status: 'lobby', settings,
-    players: { [me]: { name, joinedAt: Date.now() } }, order: [me],
+    createdAt: Date.now(), hostId: me, status: 'lobby', settings, club,
+    players: { [me]: { name, avatar, joinedAt: Date.now() } }, order: [me],
   });
   return code;
 }
 
-export async function joinRoom(rawCode, name) {
+export async function joinRoom(rawCode, name, { avatar = 'guest' } = {}) {
   const fb = await backend();
   const me = playerId();
   const code = rawCode.trim().toUpperCase();
@@ -89,7 +100,7 @@ export async function joinRoom(rawCode, name) {
   const already = (room.order || []).includes(me);
   if (room.status !== 'lobby' && !already) throw new Error('That game has already started.');
   if (!already && presentPlayers(room).length >= MAX_PLAYERS) throw new Error('That room is full.');
-  await fb.update(fb.at('rooms', code, 'players', me), { name, joinedAt: Date.now(), left: false });
+  await fb.update(fb.at('rooms', code, 'players', me), { name, avatar, joinedAt: Date.now(), left: false });
   await fb.runTransaction(fb.at('rooms', code, 'order'), (order) => {
     const next = order || [];
     if (!next.includes(me)) next.push(me);
@@ -114,6 +125,7 @@ export async function createOnline({ code, table, onLobby, onGame, onClosed, onR
     (room.order || []).forEach((pid, i) => {
       const p = room.players?.[pid];
       out[pid] = { name: p?.name || 'Player', hue: (i * 67 + 20) % 360, left: !!p?.left };
+      if (p?.avatar && p.avatar !== 'guest') out[pid].icon = avatarIcon(p.avatar);
     });
     return out;
   }
@@ -124,12 +136,27 @@ export async function createOnline({ code, table, onLobby, onGame, onClosed, onR
     return {
       mode: 'online', myId, code, game, order: game.order, names: names(),
       cardBack: room.settings?.cardBack, theme: room.settings?.theme, canAdvance: actingHost(room) === myId, turnSeconds,
-      remaining: () => (turnSeconds && isLive(game) && game.turnStartedAt
+      club: room.club || null, allDay: turnSeconds >= ALL_DAY,
+      remaining: () => (turnSeconds && turnSeconds < ALL_DAY && isLive(game) && game.turnStartedAt
         ? game.turnStartedAt + turnSeconds * 1000 - serverNow() : null),
     };
   }
 
+  // The acting host writes the finished game into the friends' table. A rematch in
+  // the same room gets its own entry because every game has its own seed.
+  const recorded = new Set();
+  function recordFinished() {
+    const game = room.game;
+    if (!room.club || game?.phase !== 'gameOver' || actingHost(room) !== myId || recorded.has(game.gid)) return;
+    recorded.add(game.gid);
+    const who = Object.fromEntries(game.order.map((pid) => [pid, room.players?.[pid]?.name || 'Player']));
+    recordClubResult(room.club, `${code}-${game.gid}`, {
+      ts: serverNow(), mode: room.settings?.mode || 'classic', places: placings(game), names: who,
+    }).catch((err) => { recorded.delete(game.gid); console.error(err); });
+  }
+
   function emit() {
+    recordFinished();
     if (room.status === 'active' && room.game) onGame(view());
     else onLobby({ code, room, myId, isHost: actingHost(room) === myId });
   }
@@ -161,7 +188,8 @@ export async function createOnline({ code, table, onLobby, onGame, onClosed, onR
     const host = actingHost(room) === myId;
     const elapsed = serverNow() - (game.turnStartedAt || serverNow());
     const limit = (room.settings?.turnSeconds ?? 30) * 1000;
-    const due = (left && host && elapsed > 2000)
+    // In an all-day game, being away is normal: only the day-long clock counts.
+    const due = (left && host && elapsed > 2000 && limit < ALL_DAY * 1000)
       || (limit && pid === myId && elapsed >= limit)
       || (limit && pid !== myId && host && elapsed >= limit + 5000);
     if (!due) return;
@@ -174,8 +202,10 @@ export async function createOnline({ code, table, onLobby, onGame, onClosed, onR
 
   function freshGame(order) {
     const { layout } = room.settings;
+    const mode = modeOf(room.settings.mode);
     const game = newGame({
       playerIds: order, layout, deckCount: decksFor(order.length, layout),
+      lives: mode.lives, chaos: !!mode.chaos,
       seed: Math.floor(Math.random() * 2147483646) + 1,
     });
     game.turnStartedAt = serverNow();
@@ -218,6 +248,7 @@ export async function createOnline({ code, table, onLobby, onGame, onClosed, onR
   return {
     mode: 'online',
     code,
+    get allDay() { return (room?.settings?.turnSeconds ?? 0) >= ALL_DAY; },
     start: subscribe,
     stop,
     refresh() { if (room) emit(); },

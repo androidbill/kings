@@ -16,9 +16,13 @@ export const ACHIEVEMENTS = [
   { id: 'hard-win', name: 'Giant Slayer', desc: 'Beat Hard bots' },
   { id: 'streak-3', name: 'On a Roll', desc: 'Win 3 games in a row' },
   { id: 'games-25', name: 'Regular at Court', desc: 'Play 25 games' },
+  { id: 'trio', name: 'Royal Trio', desc: 'Finish a round holding three Kings' },
+  { id: 'comeback', name: 'From the Brink', desc: 'Win a game after being down to your last crown' },
+  { id: 'daily-7', name: 'Devoted', desc: 'Play the Daily Deal 7 days running' },
+  { id: 'court', name: 'Long Live You', desc: 'Conquer every rung of the court' },
 ];
 
-const blank = () => ({ games: 0, wins: 0, rounds: 0, xp: 0, streak: 0, bestStreak: 0, bestRound: null, pairs: 0, unlocked: [], counted: [] });
+const blank = () => ({ games: 0, wins: 0, rounds: 0, xp: 0, streak: 0, bestStreak: 0, bestRound: null, pairs: 0, unlocked: [], counted: [], rung: 0, bestDaily: 0 });
 
 export function getProfile() {
   try { return { ...blank(), ...JSON.parse(localStorage.getItem(KEY)) }; } catch { return blank(); }
@@ -61,12 +65,13 @@ export function recordRound(key, { score, kings, pairs }) {
   p.bestRound = p.bestRound === null ? score : Math.min(p.bestRound, score);
   if (pairs) unlock(p, 'pair', got);
   if (kings >= 2) unlock(p, 'two-kings', got);
+  if (kings >= 3) unlock(p, 'trio', got);
   if (score === 0) unlock(p, 'zero', got);
   save(p);
   return { xp, achievements: got };
 }
 
-export function recordGame(key, { won, untouched, hardBots }) {
+export function recordGame(key, { won, untouched, hardBots, comeback }) {
   const p = getProfile();
   if (!once(p, `g:${key}`)) return { xp: 0, achievements: [] };
   const got = [];
@@ -80,9 +85,25 @@ export function recordGame(key, { won, untouched, hardBots }) {
     unlock(p, 'first-win', got);
     if (untouched) unlock(p, 'untouched', got);
     if (hardBots) unlock(p, 'hard-win', got);
+    if (comeback) unlock(p, 'comeback', got);
     if (p.streak >= 3) unlock(p, 'streak-3', got);
   } else p.streak = 0;
   if (p.games >= 25) unlock(p, 'games-25', got);
   save(p);
   return { xp, achievements: got };
+}
+
+export function recordRung(n, total) {
+  const p = getProfile();
+  if (n > p.rung) { p.rung = n; p.xp += 80; }
+  if (p.rung >= total) unlock(p, 'court', []);
+  save(p);
+}
+
+export function recordDaily(streak) {
+  const p = getProfile();
+  p.bestDaily = Math.max(p.bestDaily, streak);
+  p.xp += 40 + Math.min(streak, 10) * 5;
+  if (streak >= 7) unlock(p, 'daily-7', []);
+  save(p);
 }

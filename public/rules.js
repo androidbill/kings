@@ -26,7 +26,7 @@ function freshDeck(deckCount) {
 
 // Deterministic-shuffle-by-seed so every client computes the same deal from the
 // same seed instead of trusting a shuffle done on one device.
-function mulberry32(seed) {
+export function mulberry32(seed) {
   let a = seed >>> 0;
   return function () {
     a |= 0; a = (a + 0x6d2b79f5) | 0;
@@ -64,7 +64,10 @@ export function decksFor(playerCount, layout) {
 
 // ---------------------------------------------------------------- setup
 
-export function newGame({ playerIds, deckCount, layout, seed }) {
+// `lives` sets how many crowns each player starts with (Blitz uses 2). `roundLimit`
+// switches to points play: nobody is knocked out and the lowest total wins.
+// `chaos` turns on the Royal Chaos powers.
+export function newGame({ playerIds, deckCount, layout, seed, lives = 4, roundLimit = 0, chaos = false }) {
   if (playerIds.length < 2 || playerIds.length > 8) throw new Error('need 2-8 players');
   const size = gridSize(layout);
   const deck = shuffle(freshDeck(deckCount), seed);
@@ -75,7 +78,7 @@ export function newGame({ playerIds, deckCount, layout, seed }) {
   for (const pid of playerIds) {
     const cells = deck.slice(cursor, cursor + size).map((c) => ({ ...c, faceUp: false }));
     cursor += size;
-    players[pid] = { cells, lives: 4, out: false };
+    players[pid] = { cells, lives, out: false, total: 0 };
   }
   const burnTop = deck[cursor++];
   const drawPile = deck.slice(cursor);
@@ -105,6 +108,12 @@ export function newGame({ playerIds, deckCount, layout, seed }) {
     seq: 1,
     last: { type: 'deal' },
     gid: seed,
+    startLives: lives,
+    roundLimit,
+    chaos,
+    power: null, // { type: 'spy'|'heist', pid } while a Chaos power is waiting to be used
+    outOrder: [], // groups of playerIds in the order they were knocked out
+    winner: null,
   };
   game.turnIndex = nextTurnIndex(game, game.dealer);
   return game;
@@ -167,6 +176,8 @@ function applyPlay(game, pid, move) {
   }
   if (move.type === 'revealColumn') throw new Error('already revealed this round');
 
+  if (game.power) return applyPower(game, pid, move);
+
   if (move.type === 'draw') {
     if (game.holding) throw new Error('already holding a card, must play it first');
     if (move.from === 'deck') {
@@ -190,9 +201,15 @@ function applyPlay(game, pid, move) {
 
   if (move.type === 'discard') {
     if (game.holding.from === 'burn') throw new Error('a burn-pile card must be swapped in');
-    game.burnPile.push(game.holding.card);
+    const { card } = game.holding;
+    game.burnPile.push(card);
     game.last = { type: 'discard', pid };
     game.holding = null;
+    const power = game.chaos ? POWERS[card.rank] : null;
+    if (power && hasPowerTarget(game, pid, power)) {
+      game.power = { type: power, pid };
+      return game; // same turn: now use the power or pass
+    }
     advanceTurnAfterAction(game, pid);
     return game;
   }
@@ -213,10 +230,66 @@ function applyPlay(game, pid, move) {
   throw new Error(`unknown move ${move.type}`);
 }
 
+// ---------------------------------------------------------------- Royal Chaos
+// Discarding a freshly drawn Jack or Queen earns a power.
+//   Jack  — Spy: turn any face-down card face up, yours or a rival's.
+//   Queen — Heist: trade one of your cards for one of a rival's. Each slot keeps
+//           its face-up/face-down state, so nobody's hand gets finished for them.
+export const POWERS = { J: 'spy', Q: 'heist' };
+
+// A hand is locked once its owner has called, or has taken their final turn.
+export function isLocked(game, pid) {
+  if (game.players[pid].out) return true;
+  return game.phase === 'lastTurn' && !game.lastTurnRemaining.includes(pid);
+}
+
+export function canSpy(game, pid, target, index) {
+  const cell = game.players[target]?.cells[index];
+  if (!cell || cell.faceUp || game.players[target].out) return false;
+  if (target === pid) return true;
+  if (isLocked(game, target)) return false;
+  // Never finish a rival's hand for them.
+  return game.players[target].cells.filter((c) => !c.faceUp).length > 1;
+}
+
+export function canHeist(game, pid, target) {
+  return target !== pid && !!game.players[target] && !isLocked(game, target);
+}
+
+function hasPowerTarget(game, pid, power) {
+  return game.order.some((target) => (power === 'spy'
+    ? game.players[target].cells.some((_, i) => canSpy(game, pid, target, i))
+    : canHeist(game, pid, target)));
+}
+
+function applyPower(game, pid, move) {
+  const { type } = game.power;
+  if (move.type === 'skipPower') {
+    game.last = { type: 'skip', pid };
+  } else if (move.type === 'spy' && type === 'spy') {
+    if (!canSpy(game, pid, move.target, move.index)) throw new Error('you can’t spy on that card');
+    game.players[move.target].cells[move.index].faceUp = true;
+    game.last = { type: 'spy', pid, target: move.target, index: move.index };
+  } else if (move.type === 'heist' && type === 'heist') {
+    const mine = game.players[pid].cells;
+    const theirs = game.players[move.target]?.cells;
+    if (!canHeist(game, pid, move.target) || !mine[move.index] || !theirs[move.targetIndex]) throw new Error('you can’t take that card');
+    const a = mine[move.index];
+    const b = theirs[move.targetIndex];
+    mine[move.index] = { ...b, faceUp: a.faceUp };
+    theirs[move.targetIndex] = { ...a, faceUp: b.faceUp };
+    game.last = { type: 'heist', pid, index: move.index, target: move.target, targetIndex: move.targetIndex };
+  } else throw new Error('use your power or pass');
+  game.power = null;
+  if (move.type === 'spy') checkAllFaceUp(game, pid);
+  advanceTurnAfterAction(game, pid);
+  return game;
+}
+
 function reshuffleBurnIntoDraw(game) {
   if (game.burnPile.length <= 1) return; // keep the visible top card
   const top = game.burnPile.pop();
-  game.drawPile = shuffle(game.burnPile, Date.now() % 2147483647);
+  game.drawPile = shuffle(game.burnPile, (game.gid + game.seq * 7919) % 2147483647);
   game.burnPile = [top];
 }
 
@@ -287,17 +360,48 @@ function finishRound(game) {
   }
   const scores = {};
   for (const pid of activeOrder(game)) scores[pid] = playerScore(game.players[pid].cells, game.layout);
+  game.lastRoundScores = scores;
+  for (const pid of Object.keys(scores)) game.players[pid].total = (game.players[pid].total || 0) + scores[pid];
+
+  if (game.roundLimit) {
+    if (game.round < game.roundLimit) { game.phase = 'roundEnd'; return; }
+    game.phase = 'gameOver';
+    const best = Math.min(...game.order.map((pid) => game.players[pid].total));
+    const leaders = game.order.filter((pid) => game.players[pid].total === best);
+    game.winner = leaders.length === 1 ? leaders[0] : null;
+    return;
+  }
 
   const maxScore = Math.max(...Object.values(scores));
   const losers = Object.keys(scores).filter((pid) => scores[pid] === maxScore);
+  const fallen = [];
   for (const pid of losers) {
     game.players[pid].lives -= 1;
-    if (game.players[pid].lives <= 0) game.players[pid].out = true;
+    if (game.players[pid].lives <= 0) { game.players[pid].out = true; fallen.push(pid); }
   }
+  if (fallen.length) game.outOrder = [...(game.outOrder || []), fallen];
 
-  game.lastRoundScores = scores;
   const remaining = activeOrder(game);
   game.phase = remaining.length <= 1 ? 'gameOver' : 'roundEnd';
+  if (game.phase === 'gameOver') game.winner = remaining[0] || null;
+}
+
+// Finishing position of every player in a finished game (1 = winner).
+export function placings(game) {
+  const out = {};
+  if (game.roundLimit) {
+    for (const pid of game.order) {
+      out[pid] = 1 + game.order.filter((o) => game.players[o].total < game.players[pid].total).length;
+    }
+    return out;
+  }
+  let place = 1;
+  const groups = [activeOrder(game), ...(game.outOrder || []).slice().reverse()];
+  for (const group of groups) {
+    for (const pid of group) out[pid] = place;
+    place += group.length;
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- next round
@@ -323,6 +427,7 @@ export function startNextRound(gameIn, { seed } = {}) {
   game.caller = null;
   game.lastTurnRemaining = [];
   game.holding = null;
+  game.power = null;
   game.round += 1;
   game.seq = (game.seq || 0) + 1;
   game.last = { type: 'deal' };
