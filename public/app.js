@@ -14,6 +14,7 @@ import { unlockAudio, play, soundOn, setSound, hapticsOn, setHaptics } from './a
 import { getProfile, rankFor, ACHIEVEMENTS } from './profile.js';
 
 const $ = (id) => document.getElementById(id);
+const launchSearch = location.search; // read before boot tidies the address
 const show = (el, on = true) => el.classList.toggle('hidden', !on);
 
 // ---------------------------------------------------------------- preferences
@@ -51,6 +52,7 @@ function go(id, { remember = true } = {}) {
   if (id === 'screen-setup') renderSetup();
   if (id === 'screen-honours') renderHonours();
   if (id === 'screen-game') table.fit();
+  if (id === 'screen-home' || id === 'screen-lobby') setTimeout(applyUpdate);
 }
 const back = () => go(history_.pop() || 'screen-home', { remember: false });
 
@@ -745,10 +747,17 @@ $('btn-install').onclick = async () => {
 // navigation, with fallbacks in case the first is ignored.
 async function hardRefresh() {
   try {
+    // The browser may still hold old copies for a few minutes: fetch them again.
+    const files = performance.getEntriesByType('resource').map((e) => e.name).filter((u) => u.startsWith(location.origin) && !u.includes('?t='));
+    await Promise.all([location.pathname, ...files].map((u) => fetch(u, { cache: 'reload' }).catch(() => {})));
     for (const r of (await navigator.serviceWorker?.getRegistrations()) || []) await r.unregister();
     for (const k of await caches.keys()) await caches.delete(k);
   } catch { /* best effort */ }
   const url = new URL(location.href);
+  // An invite link must survive an update that happens as the app opens.
+  if (performance.now() < 15000) {
+    for (const [key, value] of new URLSearchParams(launchSearch)) url.searchParams.set(key, value);
+  }
   url.searchParams.set('fresh', Date.now().toString(36));
   location.replace(url.toString());
   setTimeout(() => { location.href = url.toString(); }, 1200);
@@ -758,10 +767,29 @@ async function newerVersion() {
   try {
     const text = await (await fetch(`version.js?t=${Date.now()}`, { cache: 'no-store' })).text();
     const found = text.match(/APP_VERSION\s*=\s*'([^']+)'/);
-    return !!found && found[1] !== APP_VERSION;
+    return !!found && found[1] !== APP_VERSION && found[1];
   } catch { return null; }
 }
-const checkVersion = async () => { if (await newerVersion()) show($('update-banner')); };
+
+// An older app updates itself. It only waits while a game is being played, and
+// then shows the banner until the player is back at the menus or in a lobby.
+let pendingVersion = null;
+function applyUpdate() {
+  if (!pendingVersion) return;
+  let tried = null;
+  try { tried = JSON.parse(sessionStorage.getItem('kings_update')); } catch { /* none yet */ }
+  // If reloading didn't bring the new version, don't go round in circles.
+  const stuck = tried?.version === pendingVersion && Date.now() - tried.at < 10 * 60 * 1000;
+  if (stuck || (session && current !== 'screen-lobby')) { show($('update-banner')); return; }
+  sessionStorage.setItem('kings_update', JSON.stringify({ version: pendingVersion, at: Date.now() }));
+  pendingVersion = null;
+  toast('Updating to the new version…');
+  hardRefresh();
+}
+const checkVersion = async () => {
+  const newer = await newerVersion();
+  if (newer) { pendingVersion = newer; applyUpdate(); }
+};
 checkVersion();
 setInterval(checkVersion, 2 * 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
