@@ -156,8 +156,30 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
     screen.style.setProperty('--gap', `${gap}px`);
     screen.style.setProperty('--per-row', perRow);
     screen.classList.toggle('tight', (W - 16) / Math.max(1, perRow) < 150);
+    makeRoom(screen, cw, pw, ow);
   }
   addEventListener('resize', fit);
+
+  // The middle of the table takes whatever height is left. On a tablet held
+  // sideways that can be less than the piles need, and they end up on top of the
+  // hint, so shrink the cards until they fit.
+  function makeRoom(screen, cw, pw, ow) {
+    const centre = screen.querySelector('.centre');
+    if (!centre.clientHeight && !screen.clientHeight) return; // not on screen yet
+    // Measure with the Discard button showing, which is when space is tightest.
+    const button = $('discard-btn');
+    const wasHidden = button.classList.contains('hidden');
+    button.classList.remove('hidden');
+    for (let i = 0; i < 20 && pw > 34 && centre.clientHeight < pw * 1.4 + 48; i++) {
+      cw = Math.floor(cw * 0.96);
+      pw = Math.floor(pw * 0.96);
+      if (i > 2) ow = Math.floor(ow * 0.97);
+      screen.style.setProperty('--cw', `${cw}px`);
+      screen.style.setProperty('--pw', `${pw}px`);
+      screen.style.setProperty('--ow', `${ow}px`);
+    }
+    button.classList.toggle('hidden', wasHidden);
+  }
 
   // ------------------------------------------------------------ drawing
   function paintCells(pid, game, hidden) {
