@@ -9,7 +9,7 @@ import { MODES, modeOf, LADDER, DAILY_ROUNDS, today, dailyNumber, dailyResults, 
 import { AVATARS, EFFECTS, effectById, avatarIcon, isUnlocked, lockText, openRewards, nextRewards } from './unlocks.js';
 import { savedClubs, forgetClub, createClub, joinClub, watchClub, setClubRoom, standings, champion, headToHead } from './club.js';
 import { notifySupported, notifyOn, setNotify, turnAlert, clearAlert } from './notify.js';
-import { createRoom, joinRoom, createOnline, presentPlayers, playerId, savedRoom, forgetRoom, backend, MAX_PLAYERS, ALL_DAY } from './online.js';
+import { createRoom, joinRoom, createOnline, presentPlayers, nameOf, playerId, savedRoom, forgetRoom, backend, MAX_PLAYERS, ALL_DAY } from './online.js';
 import { unlockAudio, play, soundOn, setSound, hapticsOn, setHaptics } from './audio.js';
 import { getProfile, rankFor, ACHIEVEMENTS } from './profile.js';
 
@@ -63,8 +63,12 @@ function toast(message) {
   toastTimer = setTimeout(() => show(el, false), 3200);
 }
 
-/** A small modal. `actions` is [label, className, handler]. */
-function modal(title, text, actions) {
+/** A small modal. `actions` is [label, className, handler]. Passing `input` adds a text box. */
+function modal(title, text, actions, input) {
+  const field = $('modal-input');
+  show(field, !!input);
+  field.value = input?.value || '';
+  field.onkeydown = (e) => { if (e.key === 'Enter' && input) { show($('modal'), false); input.onEnter(); } };
   $('modal-title').textContent = title;
   $('modal-text').textContent = text;
   $('modal-actions').replaceChildren(...actions.map(([label, cls, fn]) => {
@@ -75,6 +79,7 @@ function modal(title, text, actions) {
     return b;
   }));
   show($('modal'));
+  if (input) { field.focus(); field.select(); }
 }
 
 function segmented(container, options, value, onPick, disabled = false) {
@@ -473,6 +478,11 @@ async function followChampion(code) {
 }
 
 // ---------------------------------------------------------------- online
+function renamePlayer({ pid, name }) {
+  const save = () => session?.rename(pid, $('modal-input').value).catch((err) => toast(err.message));
+  modal(`Rename ${name}`, 'Leave it empty to go back to their own name.', [['Save', 'btn-gold', save], ['Cancel', 'btn-link']], { value: name, onEnter: save });
+}
+
 let busy = false;
 let lobbyCount = 0;
 
@@ -537,7 +547,7 @@ $('btn-join').onclick = () => {
   if (name) withBusy($('btn-join'), async () => enterRoom(await joinRoom(code, name, { avatar: prefs.avatar })));
 };
 
-function renderLobby({ code, room, myId, isHost }) {
+function renderLobby({ code, room, myId, isHost, canRename }) {
   if (current !== 'screen-lobby') { table.reset(); go('screen-lobby', { remember: false }); }
   const settings = room.settings;
   followChampion(room.club);
@@ -548,13 +558,22 @@ function renderLobby({ code, room, myId, isHost }) {
   lobbyCount = ids.length;
   $('lobby-players').replaceChildren(...ids.map((pid, i) => {
     const li = document.createElement('li');
-    const name = room.players[pid].name || 'Player';
+    const name = nameOf(room, pid);
     const icon = room.players[pid].avatar;
     li.append(avatarEl({ name, hue: (room.order.indexOf(pid) * 67 + 20) % 360, icon: icon && icon !== 'guest' ? avatarIcon(icon) : '', champ: pid === champId }));
     const label = document.createElement('span');
     label.textContent = pid === myId ? `${name} (you)` : name;
     li.append(label);
     if (pid === room.hostId) li.insertAdjacentHTML('beforeend', '<em>Host</em>');
+    if (canRename) {
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'rename';
+      edit.textContent = '✎';
+      edit.setAttribute('aria-label', `Rename ${name}`);
+      edit.onclick = () => renamePlayer({ pid, name });
+      li.append(edit);
+    }
     return li;
   }));
   show($('lobby-host-settings'), isHost);
@@ -625,6 +644,12 @@ $('btn-menu').onclick = () => {
   const actions = [['Back to the table', 'btn-gold'], ['How to play', 'btn-glass', () => go('screen-howto')], ['Settings', 'btn-glass', () => go('screen-settings')]];
   if (online) {
     actions.push(['Invite link', 'btn-glass', share]);
+    if (session.canRename) {
+      actions.push(['Rename a player', 'btn-glass', () => modal('Rename a player', '', [
+        ...session.players().map((p) => [p.mine ? `${p.name} (you)` : p.name, 'btn-glass', () => renamePlayer(p)]),
+        ['Cancel', 'btn-link'],
+      ])]);
+    }
     if (session.allDay) {
       actions.push(['Come back later', 'btn-glass', () => { endSession(); applyLook(); go('screen-home', { remember: false }); }]);
     }

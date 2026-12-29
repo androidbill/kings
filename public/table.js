@@ -172,6 +172,9 @@ export function createTable({ onMove, onNextRound, onRematch, onHome, getSpeed, 
   function paintPlate(el, pid, game) {
     const p = game.players[pid];
     const info = view.names[pid] || {};
+    // Names can change mid-game, so the initial on the avatar is repainted too.
+    const avatar = el.querySelector('.avatar');
+    if (avatar) avatar.textContent = avatarEl(info).textContent;
     el.querySelector('.plate-name').textContent = pid === view.myId ? 'You'
       : ($('screen-game').classList.contains('tight') && info.short) || info.name || '?';
     const sub = el.querySelector('.plate-sub');

@@ -64,6 +64,10 @@ function normalizeGame(game) {
 }
 
 const present = (room, pid) => !!room.players?.[pid] && !room.players[pid].left;
+// A name given by the room's creator wins over the one the player typed, and it
+// stays put when that player rejoins.
+export const nameOf = (room, pid) => room.players?.[pid]?.alias || room.players?.[pid]?.name || 'Player';
+export const creatorOf = (room) => room.creatorId || room.hostId;
 export const presentPlayers = (room) => (room.order || []).filter((pid) => present(room, pid));
 // The host, or whoever is next in line if the host has gone, so a table can never
 // get stuck waiting on someone who left.
@@ -83,7 +87,7 @@ export async function createRoom(name, settings, { avatar = 'guest', club = null
   }
   if (!code) throw new Error('No free room codes right now. Try again.');
   await fb.set(fb.at('rooms', code), {
-    createdAt: Date.now(), hostId: me, status: 'lobby', settings, club,
+    createdAt: Date.now(), creatorId: me, hostId: me, status: 'lobby', settings, club,
     players: { [me]: { name, avatar, joinedAt: Date.now() } }, order: [me],
   });
   return code;
@@ -124,7 +128,7 @@ export async function createOnline({ code, table, onLobby, onGame, onClosed, onR
     const out = {};
     (room.order || []).forEach((pid, i) => {
       const p = room.players?.[pid];
-      out[pid] = { name: p?.name || 'Player', hue: (i * 67 + 20) % 360, left: !!p?.left };
+      out[pid] = { name: nameOf(room, pid), hue: (i * 67 + 20) % 360, left: !!p?.left };
       if (p?.avatar && p.avatar !== 'guest') out[pid].icon = avatarIcon(p.avatar);
     });
     return out;
@@ -135,7 +139,7 @@ export async function createOnline({ code, table, onLobby, onGame, onClosed, onR
     const turnSeconds = room.settings?.turnSeconds ?? 30;
     return {
       mode: 'online', myId, code, game, order: game.order, names: names(),
-      cardBack: room.settings?.cardBack, theme: room.settings?.theme, canAdvance: actingHost(room) === myId, turnSeconds,
+      cardBack: room.settings?.cardBack, theme: room.settings?.theme, canAdvance: actingHost(room) === myId, canRename: creatorOf(room) === myId, turnSeconds,
       club: room.club || null, allDay: turnSeconds >= ALL_DAY,
       remaining: () => (turnSeconds && turnSeconds < ALL_DAY && isLive(game) && game.turnStartedAt
         ? game.turnStartedAt + turnSeconds * 1000 - serverNow() : null),
@@ -149,7 +153,7 @@ export async function createOnline({ code, table, onLobby, onGame, onClosed, onR
     const game = room.game;
     if (!room.club || game?.phase !== 'gameOver' || actingHost(room) !== myId || recorded.has(game.gid)) return;
     recorded.add(game.gid);
-    const who = Object.fromEntries(game.order.map((pid) => [pid, room.players?.[pid]?.name || 'Player']));
+    const who = Object.fromEntries(game.order.map((pid) => [pid, nameOf(room, pid)]));
     recordClubResult(room.club, `${code}-${game.gid}`, {
       ts: serverNow(), mode: room.settings?.mode || 'classic', places: placings(game), names: who,
     }).catch((err) => { recorded.delete(game.gid); console.error(err); });
@@ -158,7 +162,7 @@ export async function createOnline({ code, table, onLobby, onGame, onClosed, onR
   function emit() {
     recordFinished();
     if (room.status === 'active' && room.game) onGame(view());
-    else onLobby({ code, room, myId, isHost: actingHost(room) === myId });
+    else onLobby({ code, room, myId, isHost: actingHost(room) === myId, canRename: creatorOf(room) === myId });
   }
 
   // Apply a move inside a transaction. `build` sees the freshest game, so an
@@ -248,6 +252,7 @@ export async function createOnline({ code, table, onLobby, onGame, onClosed, onR
   return {
     mode: 'online',
     code,
+    get canRename() { return !!room && creatorOf(room) === myId; },
     get allDay() { return (room?.settings?.turnSeconds ?? 0) >= ALL_DAY; },
     start: subscribe,
     stop,
@@ -273,6 +278,13 @@ export async function createOnline({ code, table, onLobby, onGame, onClosed, onR
       await fb.update(roomRef, { order, game: freshGame(order) });
     },
     toLobby() { return fb.update(roomRef, { status: 'lobby', game: null }); },
+    // Every player with a seat, for the creator's rename list.
+    players: () => (room?.order || []).filter((pid) => room.players?.[pid]).map((pid) => ({ pid, name: nameOf(room, pid), mine: pid === myId })),
+    // A blank name goes back to the one the player chose.
+    async rename(pid, name) {
+      if (creatorOf(room) !== myId || !room.players?.[pid]) return;
+      await fb.update(fb.at('rooms', code, 'players', pid), { alias: name.trim().slice(0, 14) || null });
+    },
     react(e) {
       return fb.set(fb.at('rooms', code, 'reactions', myId), { e, n: serverNow() });
     },

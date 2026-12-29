@@ -167,6 +167,7 @@ h2 { font: 700 1.35rem var(--serif); color: var(--gold); }
 .player-list li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 14px; background: var(--glass); animation: screen-in .4s both; }
 .player-list span:nth-child(2) { flex: 1; font-weight: 600; }
 .player-list em { font-style: normal; font-size: .65rem; letter-spacing: .12em; text-transform: uppercase; color: var(--gold); }
+.player-list .rename { width: 36px; height: 36px; margin: -6px -6px -6px 0; border: 0; border-radius: 50%; background: none; color: var(--gold); font-size: 1.1rem; cursor: pointer; }
 #lobby-host-settings { display: flex; flex-direction: column; gap: 10px; }
 
 .swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
@@ -475,8 +476,9 @@ button.pile:active:not(:disabled) .pile-slot { transform: scale(.95); }
 @keyframes king-fade { 0% { opacity: 0; } 10%, 82% { opacity: 1; } 100% { opacity: 0; } }
 
 .modal { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 20px; background: rgba(2,8,6,.7); backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); animation: fade .2s both; }
-.modal-card { width: 100%; max-width: 320px; display: flex; flex-direction: column; gap: 10px; padding: 22px; border-radius: 24px; text-align: center; border: 1px solid var(--gold); background: linear-gradient(170deg, var(--felt1), var(--felt2)); box-shadow: 0 30px 70px #000a; animation: card-in .35s both; }
+.modal-card { width: 100%; max-width: 320px; max-height: 100%; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 22px; border-radius: 24px; text-align: center; border: 1px solid var(--gold); background: linear-gradient(170deg, var(--felt1), var(--felt2)); box-shadow: 0 30px 70px #000a; animation: card-in .35s both; }
 .modal-card h3 { font: 700 1.3rem var(--serif); color: var(--gold); }
+#modal-input { text-align: center; }
 #modal-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; align-items: center; }
 
 .toast { position: fixed; z-index: 130; left: 50%; translate: -50% 0; bottom: calc(env(safe-area-inset-bottom) + 70px); width: max-content; max-width: 90vw; padding: 10px 18px; border-radius: 99px; text-align: center; font-weight: 600; font-size: .88rem; background: rgba(8,8,8,.92); border: 1px solid var(--line); animation: screen-in .25s both; }
