@@ -771,7 +771,7 @@ $('btn-refresh').onclick = async () => {
   if (newer) { toast('Updating…'); hardRefresh(); }
   else toast(newer === null ? 'You appear to be offline' : 'You’re on the latest version');
 };
-$('version-label').textContent = `v${APP_VERSION}`;
+$('version-label').textContent = $('version-tag').textContent = `v${APP_VERSION}`;
 if ('serviceWorker' in navigator) navigator.serviceWorker.register(`sw.js?v=${APP_VERSION}`).catch(() => {});
 
 // ---------------------------------------------------------------- boot
